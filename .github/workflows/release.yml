@@ -35,6 +35,7 @@ jobs:
           name: Similaris-public-release-assets
           path: dist/release-assets/*
           if-no-files-found: error
+          retention-days: 1
           compression-level: 0
 
       - name: Upload private Store package
@@ -43,7 +44,7 @@ jobs:
           name: Similaris-private-store-package
           path: dist/store-assets/*
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
           compression-level: 0
 
   publish:
