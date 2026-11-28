@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -28,6 +29,55 @@ def sample_image(variant: int = 0) -> Image.Image:
 
 
 class SimilarityPipelineTests(unittest.TestCase):
+    def test_compression_preserves_pixels_originals_and_existing_outputs(self) -> None:
+        output = self.folder / "compressed"
+        output.mkdir()
+        existing = output / "sample.png"
+        existing.write_bytes(b"already here")
+        png = self.folder / "sample.png"
+        jpeg = self.folder / "sample.jpg"
+        sample_image().convert("RGBA").save(png, compress_level=0)
+        sample_image().save(jpeg, quality=91, optimize=False)
+        originals = {path: path.read_bytes() for path in (png, jpeg)}
+        result = photo_organizer.main([str(self.folder), "--compress-only"])
+        self.assertEqual(result, 0)
+        for source, target in [(png, output / "sample (2).png"), (jpeg, output / "sample.jpg")]:
+            self.assertEqual(source.read_bytes(), originals[source])
+            self.assertLess(target.stat().st_size, source.stat().st_size)
+            with Image.open(source) as before, Image.open(target) as after:
+                self.assertEqual(before.size, after.size)
+                self.assertEqual(before.convert("RGBA").tobytes(), after.convert("RGBA").tobytes())
+        self.assertEqual(existing.read_bytes(), b"already here")
+
+    def test_local_ai_review_groups_resized_photo(self) -> None:
+        original = self.folder / "original.png"
+        resized = self.folder / "resized.jpg"
+        other = self.folder / "other.png"
+        sample_image().save(original)
+        sample_image().resize((320, 210)).save(resized, quality=85)
+        Image.new("RGB", (500, 400), "blue").save(other)
+        manifest = self.folder / "review.json"
+        self.assertEqual(photo_organizer.main([str(self.folder), "--sensitivity", "ai",
+                                               "--review-manifest", str(manifest)]), 0)
+        groups = json.loads(manifest.read_text(encoding="utf-8"))
+        self.assertEqual([{Path(item["Path"]) for item in group} for group in groups],
+                         [{original, resized}])
+        self.assertTrue(all(path.exists() for path in (original, resized, other)))
+        self.assertEqual(photo_organizer.main([str(self.folder), "--sensitivity", "ai", "--apply"]), 2)
+
+    def test_review_manifest_preserves_three_candidates(self) -> None:
+        paths = [self.folder / name for name in ("ação.png", "second.png", "third.png")]
+        for path in paths:
+            sample_image().save(path)
+        manifest = self.folder / "review.json"
+        self.assertEqual(photo_organizer.main([str(self.folder), "--review-manifest", str(manifest)]), 0)
+        groups = json.loads(manifest.read_text(encoding="utf-8"))
+        self.assertEqual(len(groups), 1)
+        self.assertEqual({Path(item["Path"]) for item in groups[0]}, set(paths))
+        for item in groups[0]:
+            self.assertEqual(item["Hash"], photo_organizer.sha256(Path(item["Path"])))
+        self.assertEqual(set(self.folder.iterdir()), {*paths, manifest})
+
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.folder = Path(self.temporary.name)

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -43,12 +44,19 @@ def subprocess_window_options() -> dict[str, int]:
 
 
 @dataclass(frozen=True)
-class Photo:
+class PhotoInfo:
     caminho: Path
     largura: int
     altura: int
     tamanho: int
     hash_arquivo: str
+    @property
+    def area(self) -> int:
+        return self.largura * self.altura
+
+
+@dataclass(frozen=True)
+class Photo(PhotoInfo):
     phash: object
     dhash: object
     ahash: object
@@ -59,9 +67,51 @@ class Photo:
     keypoints: object
     descriptors: object
 
-    @property
-    def area(self) -> int:
-        return self.largura * self.altura
+
+@dataclass(frozen=True)
+class NeuralPhoto(PhotoInfo):
+    embedding: np.ndarray
+
+
+def neural_photo_reader():
+    model_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    net = cv2.dnn.readNetFromONNX(str(model_dir / "assets" / "squeezenet11.onnx"))
+    net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
+    features = next(name for name in net.getLayerNames() if name.endswith("squeezenet0_concat7"))
+    mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+    std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+
+    def read(path: Path) -> NeuralPhoto:
+        with Image.open(path) as source:
+            width, height = source.size
+            if source.getexif().get(274, 1) in {5, 6, 7, 8}:
+                width, height = height, width
+            source.draft("RGB", (224, 224))
+            thumbnail = ImageOps.exif_transpose(source).convert("RGB").resize((224, 224), Image.Resampling.BILINEAR)
+            pixels = (np.asarray(thumbnail, dtype=np.float32) / 255 - mean) / std
+        net.setInput(cv2.dnn.blobFromImage(pixels))
+        vector = net.forward(features).mean(axis=(2, 3)).ravel()
+        vector /= max(float(np.linalg.norm(vector)), 1e-12)
+        return NeuralPhoto(path, width, height, path.stat().st_size, sha256(path), vector)
+
+    return read
+
+
+def neural_groups(photos: list[NeuralPhoto]) -> list[list[int]]:
+    if not photos:
+        return []
+    vectors = np.stack([photo.embedding for photo in photos])
+    remaining = np.array(sorted(range(len(photos)), key=lambda i: (photos[i].area, photos[i].tamanho),
+                                reverse=True))
+    groups = []
+    while remaining.size > 1:
+        anchor, rest = remaining[0], remaining[1:]
+        # Cosine similarity proposes pairs for human review, not automatic disposal.
+        matches = np.einsum("ij,j->i", vectors[rest], vectors[anchor]) >= 0.94
+        if matches.any():
+            groups.append([int(anchor), *rest[matches].tolist()])
+        remaining = rest[~matches]
+    return groups
 
 
 def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
@@ -69,6 +119,8 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
         description="Find visually duplicate photos and organize a folder."
     )
     parser.add_argument("folder", nargs="?", default=".", type=Path)
+    parser.add_argument("--review-manifest", type=Path, help="write visual review candidates without moving files")
+    parser.add_argument("--compress-only", action="store_true", help="losslessly optimize JPEG and PNG copies")
     parser.add_argument("--files", nargs="+", type=Path, default=None)
     parser.add_argument("--output-folder", type=Path, default=None)
     parser.add_argument("--apply", "--aplicar", action="store_true", help="modify files")
@@ -112,7 +164,7 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--language", choices=("pt-BR", "en-US", "es-ES"), default="en-US")
     parser.add_argument(
-        "--sensitivity", choices=("conservative", "balanced", "sensitive"),
+        "--sensitivity", choices=("conservative", "balanced", "sensitive", "ai"),
         default="balanced", help="duplicate detection sensitivity",
     )
     return parser.parse_args(argv)
@@ -1001,9 +1053,71 @@ def run_conversions(
     return feitas_imagens, feitas_videos, falhas
 
 
+def compress_images(folder: Path, files: list[Path] | None, destination: Path, language: str) -> int:
+    import oxipng
+    import turbojpeg
+
+    summary = {
+        "pt-BR": "{} cópia(s) menor(es) · {} KiB economizados · {} sem redução · {} falha(s)",
+        "es-ES": "{} copia(s) más pequeña(s) · {} KiB ahorrados · {} sin reducción · {} fallo(s)",
+        "en-US": "{} smaller copy/copies · {} KiB saved · {} without reduction · {} failure(s)",
+    }
+    candidates = files if files is not None else sorted(folder.iterdir())
+    sources = [p for p in dict.fromkeys(candidates) if p.is_file() and p.suffix.lower() in {".jpg", ".jpeg", ".png"}]
+    if not sources:
+        print({"pt-BR": "Nenhuma imagem JPEG ou PNG encontrada.",
+               "es-ES": "No se encontraron imágenes JPEG o PNG."}.get(language, "No JPEG or PNG images found."))
+        return 0
+
+    saved = written = failures = 0
+    for index, source in enumerate(sources, 1):
+        try:
+            data = source.read_bytes()
+            if source.suffix.lower() == ".png":
+                optimized = oxipng.optimize_from_memory(data, level=2, optimize_alpha=False)
+            else:
+                # Multi-picture JPEGs and motion photos may have data after the primary image.
+                with Image.open(source) as image:
+                    ordinary_jpeg = image.format == "JPEG" and getattr(image, "n_frames", 1) == 1
+                optimized = turbojpeg.transform(data, optimize=True) if ordinary_jpeg and data.endswith(b"\xff\xd9") else data
+            if len(optimized) < len(data):
+                destination.mkdir(parents=True, exist_ok=True)
+                with tempfile.NamedTemporaryFile(dir=destination, suffix=".tmp", delete=False) as output:
+                    temporary = Path(output.name)
+                try:
+                    temporary.write_bytes(optimized)
+                    while True:
+                        target = available_path(destination / source.name)
+                        try:
+                            if os.name == "nt":
+                                temporary.rename(target)
+                            else:
+                                os.link(temporary, target)
+                            break
+                        except FileExistsError:
+                            continue
+                finally:
+                    temporary.unlink(missing_ok=True)
+                saved += len(data) - len(optimized)
+                written += 1
+        except Exception as error:
+            print(f"{source.name}: {error}", file=sys.stderr, flush=True)
+            failures += 1
+        print(f"{index}/{len(sources)} ({index * 100 / len(sources):.0f}%)  {source.name}", flush=True)
+    print(summary.get(language, summary["en-US"]).format(written, f"{saved / 1024:.2f}",
+                                                        len(sources) - written - failures, failures), flush=True)
+    return int(failures > 0)
+
+
 def main(argv: list[str] | None = None) -> int:
     global _LAST_DUPLICATE_PLAN
     args = parse_arguments(argv)
+    if args.sensitivity == "ai" and not args.review_manifest:
+        print("AI comparison requires --review-manifest.", file=sys.stderr)
+        return 2
+    if args.review_manifest and any((args.apply, args.rename_photos, args.skip_duplicates,
+                                     args.convert_all, args.convert_images, args.convert_videos, args.enhance_images)):
+        raise ValueError("Review requires a read-only duplicate scan.")
     pasta = args.folder.expanduser().resolve()
     selected_files = (
         [path.expanduser().resolve() for path in args.files] if args.files else None
@@ -1017,6 +1131,9 @@ def main(argv: list[str] | None = None) -> int:
         if missing:
             localized_print(args.language, f"Arquivo inexistente: {missing[0]}", file=sys.stderr)
             return 2
+
+    if args.compress_only:
+        return compress_images(pasta, selected_files, output_folder or pasta / "compressed", args.language)
 
     if not 1 <= args.jpg_quality <= 100:
         localized_print(args.language, "--qualidade-jpg deve estar entre 1 e 100.", file=sys.stderr)
@@ -1068,6 +1185,8 @@ def main(argv: list[str] | None = None) -> int:
         if selected_files is not None else photos_in_folder(pasta)
     )
     if not caminhos:
+        if args.review_manifest:
+            args.review_manifest.write_text("[]", encoding="utf-8")
         localized_print(args.language, "Nenhuma imagem compatível encontrada.")
         return 0
 
@@ -1105,11 +1224,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     localized_print(args.language, f"Analisando {len(caminhos)} imagens em {pasta}...")
-    fotos: list[Photo] = []
+    reader = neural_photo_reader() if args.sensitivity == "ai" else analyze
+    fotos = []
     falhas: list[tuple[Path, str]] = []
     for numero, caminho in enumerate(caminhos, 1):
         try:
-            fotos.append(analyze(caminho))
+            fotos.append(reader(caminho))
         except (OSError, ValueError, UnidentifiedImageError, cv2.error) as erro:
             falhas.append((caminho, str(erro)))
         if numero % 100 == 0:
@@ -1122,7 +1242,21 @@ def main(argv: list[str] | None = None) -> int:
             f"  Comparando imagens: {completed}/{total} pares verificados ({percent:.1f}%)",
         )
 
-    grupos = group_duplicates(fotos, args.sensitivity, comparison_progress)
+    if args.sensitivity == "ai":
+        for path, error in falhas:
+            print(f"{path.name}: {error}", file=sys.stderr)
+        if not fotos:
+            return 1
+        grupos = neural_groups(fotos)
+    else:
+        grupos = group_duplicates(fotos, args.sensitivity, comparison_progress)
+    if args.review_manifest:
+        candidates = [[{"Path": str(fotos[i].caminho.resolve()), "Hash": fotos[i].hash_arquivo,
+                        "Width": fotos[i].largura, "Height": fotos[i].altura, "Bytes": fotos[i].tamanho}
+                       for i in group] for group in grupos]
+        args.review_manifest.write_text(json.dumps(candidates), encoding="utf-8")
+        return 0
+
     _LAST_DUPLICATE_PLAN = build_duplicate_plan(
         pasta, args.sensitivity, fotos, grupos, caminhos
     )

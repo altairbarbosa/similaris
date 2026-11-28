@@ -22,8 +22,15 @@ under the MIT License. Its complete license notice is bundled as
 REALESRGAN-LICENSE.txt. Source code is available at:
 https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan
 
+SqueezeNet 1.1 from ONNX Model Zoo (Apache 2.0):
+https://github.com/onnx/models/tree/main/validated/vision/classification/squeezenet
+See SqueezeNet-LICENSE.txt.
+
 Python: https://docs.python.org/3/license.html
 Pillow: https://github.com/python-pillow/Pillow/blob/main/LICENSE
+pyoxipng: https://github.com/nfrasser/pyoxipng
+turbojpeg: https://github.com/Dobatymo/turbojpeg-python
+libjpeg-turbo: https://libjpeg-turbo.org/About/License
 ImageHash: https://github.com/JohannesBuchner/imagehash
 NumPy: https://numpy.org/doc/stable/license.html
 OpenCV: https://opencv.org/license/

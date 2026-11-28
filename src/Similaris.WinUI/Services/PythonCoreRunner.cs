@@ -135,6 +135,13 @@ public sealed class PythonCoreRunner
 
         switch (request.Operation)
         {
+            case CoreOperation.Compare:
+                args.Add("--review-manifest");
+                args.Add(request.ReviewManifest!);
+                args.Add("--sensitivity");
+                args.Add(request.Sensitivity);
+                break;
+
             case CoreOperation.Organize:
                 if (!request.FindDuplicates)
                 {
@@ -152,6 +159,10 @@ public sealed class PythonCoreRunner
                 }
                 args.Add("--sensitivity");
                 args.Add(request.Sensitivity);
+                break;
+
+            case CoreOperation.Compress:
+                args.Add("--compress-only");
                 break;
 
             case CoreOperation.Convert:

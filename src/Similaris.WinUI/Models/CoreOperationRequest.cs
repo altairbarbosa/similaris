@@ -2,7 +2,9 @@ namespace Similaris.WinUI.Models;
 
 public enum CoreOperation
 {
+    Compare,
     Organize,
+    Compress,
     Convert,
     Enhance,
     Settings
@@ -26,7 +28,8 @@ public sealed record CoreOperationRequest(
     int EnhancementScale,
     string EnhancementModel,
     string Sensitivity,
-    string Language);
+    string Language,
+    string? ReviewManifest = null);
 
 public sealed record CoreProgressEvent(
     string Message,
