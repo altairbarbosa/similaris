@@ -38,6 +38,8 @@
     <Content Include="..\..\assets\similaris-icon.png" Link="Assets\similaris-icon.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\assets\similaris-icon.ico" Link="Assets\similaris-icon.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\packaging\assets\*.png" Link="Assets\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\assets\squeezenet11.onnx" Link="Python\assets\squeezenet11.onnx" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\assets\SqueezeNet-LICENSE.txt" Link="Licenses\SqueezeNet-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\photo_organizer.py" Link="Python\photo_organizer.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\requirements.txt" Link="Python\requirements.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\dist\python-core\SimilarisCore\**\*" Link="Python\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

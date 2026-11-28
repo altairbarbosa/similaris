@@ -95,6 +95,8 @@ call .venv-windows\Scripts\pyinstaller.exe --noconfirm --clean --onedir --consol
   --add-data "%REALESRGAN_MODELS%;models" ^
   --add-data "%TOOLS_DIR%\GPL-3.0.txt;." ^
   --add-data "%TOOLS_DIR%\REALESRGAN-LICENSE.txt;." ^
+  --add-data "assets\squeezenet11.onnx;assets" ^
+  --add-data "assets\SqueezeNet-LICENSE.txt;assets" ^
   --add-data "THIRD_PARTY_NOTICES.txt;." ^
   --add-data "LICENSE;." ^
   photo_organizer.py

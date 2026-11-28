@@ -1,4 +1,4 @@
-﻿<Window
+<Window
     x:Class="Similaris.WinUI.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -9,6 +9,30 @@
 
     <Grid x:Name="RootGrid" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
         <Grid.Resources>
+            <Style x:Key="ReviewRecycleButtonStyle" TargetType="Button">
+                <Setter Property="ContentTemplate">
+                    <Setter.Value>
+                        <DataTemplate>
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                <FontIcon Glyph="&#xE74D;" FontSize="13" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style x:Key="ReviewCloseButtonStyle" TargetType="Button">
+                <Setter Property="ContentTemplate">
+                    <Setter.Value>
+                        <DataTemplate>
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                <FontIcon Glyph="&#xE711;" FontSize="13" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
             <Style x:Key="SectionCard" TargetType="Border">
                 <Setter Property="Background" Value="{ThemeResource LayerFillColorDefaultBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
@@ -54,14 +78,18 @@
             </NavigationView.PaneHeader>
 
             <NavigationView.MenuItems>
-                <NavigationViewItem x:Name="OrganizeNavItem" Content="Organize" Tag="organize" IsSelected="True">
+                <NavigationViewItem x:Name="CompareNavItem" Icon="Pictures" Tag="compare" IsSelected="True" />
+                <NavigationViewItem x:Name="OrganizeNavItem" Content="Organize" Tag="organize">
                     <NavigationViewItem.Icon>
-                        <SymbolIcon Symbol="Pictures" />
+                        <SymbolIcon Symbol="Folder" />
                     </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="CompressNavItem" Tag="compress">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE799;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem x:Name="ConvertNavItem" Content="Convert" Tag="convert">
                     <NavigationViewItem.Icon>
-                        <SymbolIcon Symbol="Video" />
+                        <SymbolIcon Symbol="Switch" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem x:Name="EnhanceNavItem" Content="Enhance" Tag="enhance">
@@ -86,17 +114,21 @@
                 </Grid.RowDefinitions>
 
                 <Border
-                    Grid.Row="0"
+                    x:Name="PageHeader" Grid.Row="0"
                     Padding="24,20"
                     BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
                     BorderThickness="0,0,0,1">
-                    <Grid ColumnSpacing="16">
+                    <Grid x:Name="HeaderLayout" ColumnSpacing="16">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <StackPanel>
-                            <TextBlock x:Name="PageTitleText" Text="Organize images" FontSize="28" FontWeight="SemiBold" />
+                        <StackPanel x:Name="HeaderText">
+                            <TextBlock TextWrapping="Wrap" x:Name="PageTitleText" Text="Organize images" FontSize="28" FontWeight="SemiBold" />
                             <TextBlock x:Name="PageDescriptionText" Text="Find visual duplicates and standardize file names with the Python core." Style="{StaticResource MutedText}" />
                         </StackPanel>
                         <StackPanel x:Name="ActionButtonsPanel" Grid.Column="1" Orientation="Horizontal" Spacing="8">
@@ -187,26 +219,38 @@
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.ColumnSpan="2" Spacing="8">
                                             <TextBlock x:Name="SensitivityLabelText" Text="Sensitivity" />
-                                            <RadioButtons x:Name="SensitivityOptions" MaxColumns="3" SelectedIndex="1">
-                                                <RadioButton x:Name="SensitivitySaferItem" Tag="conservative">
+                                            <Grid x:Name="SensitivityOptions" SizeChanged="SensitivityOptions_SizeChanged">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition x:Name="SensitivityAiColumn" Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <RadioButton x:Name="SensitivitySaferItem" Grid.Column="0" GroupName="Sensitivity" HorizontalAlignment="Stretch" Tag="conservative">
                                                     <StackPanel Spacing="2">
                                                         <TextBlock x:Name="SensitivitySaferText" Text="Safer" />
                                                         <TextBlock x:Name="SensitivitySaferDescriptionText" Text="Fewer false matches." FontSize="11" Style="{StaticResource MutedText}" />
                                                     </StackPanel>
                                                 </RadioButton>
-                                                <RadioButton x:Name="SensitivityBalancedItem" Tag="balanced">
+                                                <RadioButton x:Name="SensitivityBalancedItem" Grid.Column="1" GroupName="Sensitivity" HorizontalAlignment="Stretch" IsChecked="True" Tag="balanced">
                                                     <StackPanel Spacing="2">
                                                         <TextBlock x:Name="SensitivityBalancedText" Text="Balanced" />
                                                         <TextBlock x:Name="SensitivityBalancedDescriptionText" Text="Recommended." FontSize="11" Style="{StaticResource MutedText}" />
                                                     </StackPanel>
                                                 </RadioButton>
-                                                <RadioButton x:Name="SensitivityBroaderItem" Tag="sensitive">
+                                                <RadioButton x:Name="SensitivityBroaderItem" Grid.Column="2" GroupName="Sensitivity" HorizontalAlignment="Stretch" Tag="sensitive">
                                                     <StackPanel Spacing="2">
                                                         <TextBlock x:Name="SensitivityBroaderText" Text="Broader" />
                                                         <TextBlock x:Name="SensitivityBroaderDescriptionText" Text="Finds more." FontSize="11" Style="{StaticResource MutedText}" />
                                                     </StackPanel>
                                                 </RadioButton>
-                                            </RadioButtons>
+                                                <RadioButton x:Name="SensitivityAiItem" Grid.Column="3" GroupName="Sensitivity" HorizontalAlignment="Stretch" Tag="ai">
+                                                    <StackPanel Spacing="2">
+                                                        <TextBlock x:Name="SensitivityAiText" />
+                                                        <TextBlock x:Name="SensitivityAiHint" FontSize="11" Style="{StaticResource MutedText}" />
+                                                    </StackPanel>
+                                                </RadioButton>
+                                            </Grid>
                                         </StackPanel>
                                         <CheckBox
                                             x:Name="RenameFilesCheck"
