@@ -3,11 +3,12 @@ namespace Similaris.WinUI.Models;
 public enum CoreOperation
 {
     Compare,
-    Organize,
+    Rename,
     Compress,
     Convert,
     Enhance,
-    Settings
+    Settings,
+    Edit
 }
 
 public sealed record CoreOperationRequest(
@@ -15,10 +16,7 @@ public sealed record CoreOperationRequest(
     string SourceFolder,
     IReadOnlyList<string> SourceFiles,
     string? OutputFolder,
-    bool ApplyChanges,
-    bool RenameFiles,
-    string RenamePrefix,
-    bool FindDuplicates,
+    string? RenamePrefix,
     bool ConvertImages,
     bool ConvertVideos,
     string ImageFormat,
@@ -29,7 +27,10 @@ public sealed record CoreOperationRequest(
     string EnhancementModel,
     string Sensitivity,
     string Language,
-    string? ReviewManifest = null);
+    string? ReviewManifest = null,
+    string? RenameFileList = null,
+    string? SimilarityModel = null,
+    string? EnhancementModelDirectory = null);
 
 public sealed record CoreProgressEvent(
     string Message,

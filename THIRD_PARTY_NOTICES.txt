@@ -17,14 +17,33 @@ https://ffmpeg.org/download.html#get-sources
 
 Other components retain their respective licenses:
 
-Real-ESRGAN NCNN Vulkan is bundled for local image enhancement and is licensed
+The Real-ESRGAN NCNN Vulkan engine is bundled for local image enhancement and is licensed
 under the MIT License. Its complete license notice is bundled as
 REALESRGAN-LICENSE.txt. Source code is available at:
 https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan
 
-SqueezeNet 1.1 from ONNX Model Zoo (Apache 2.0):
+SqueezeNet 1.1 from ONNX Model Zoo (Apache 2.0), available in the source tree:
 https://github.com/onnx/models/tree/main/validated/vision/classification/squeezenet
 See SqueezeNet-LICENSE.txt.
+
+Optional local models downloaded when the user enables Similaris IA:
+DINOv2 Small (Apache 2.0): https://github.com/facebookresearch/dinov2
+Quantized ONNX export: https://huggingface.co/Xenova/dinov2-small
+See DINOv2-LICENSE.txt.
+LaMa (Apache 2.0): https://github.com/advimman/lama
+ONNX export: https://huggingface.co/Carve/LaMa-ONNX
+See LaMa-LICENSE.txt.
+
+Stable Diffusion 1.5 Inpainting (CreativeML Open RAIL-M):
+https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-inpainting
+The license in StableDiffusion-LICENSE.txt, including its
+use restrictions in Section III and Attachment A, is incorporated into the
+terms governing use and distribution of this model with Similaris.
+Checkpoint source: https://huggingface.co/webui/stable-diffusion-inpainting
+
+stable-diffusion.cpp (MIT), Windows x64 CPU build:
+https://github.com/leejet/stable-diffusion.cpp/tree/3d0df00
+See stable-diffusion.cpp.txt, ggml.txt, libwebm.txt and libwebp.txt in AiRuntime.
 
 Python: https://docs.python.org/3/license.html
 Pillow: https://github.com/python-pillow/Pillow/blob/main/LICENSE
@@ -34,4 +53,5 @@ libjpeg-turbo: https://libjpeg-turbo.org/About/License
 ImageHash: https://github.com/JohannesBuchner/imagehash
 NumPy: https://numpy.org/doc/stable/license.html
 OpenCV: https://opencv.org/license/
+ONNX Runtime: https://github.com/microsoft/onnxruntime/blob/main/LICENSE
 PyInstaller: https://pyinstaller.org/en/stable/license.html

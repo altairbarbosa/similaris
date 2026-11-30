@@ -1,4 +1,4 @@
-﻿<p align="center">
+<p align="center">
   <img src="assets/similaris-icon.png" alt="Similaris logo" width="128">
 </p>
 
@@ -49,19 +49,28 @@ dotnet run --project .\src\Similaris.WinUI\Similaris.WinUI.csproj -c Debug
 ```
 
 The interface detects the system language automatically. The adaptive side
-navigation provides Organize, Convert, Enhance, and Settings. Language,
-appearance, support, and license notices are available in Settings. Appearance
+navigation provides Compare, Compress, Convert, Enhance, Edit, and
+Configure. Language, appearance, support, and license notices are available
+in Configure. Appearance
 defaults to the operating system theme and can be fixed to Light or Dark.
 The **Support** tab explains how contributions help the project and opens the
 configured PayPal donation page in the default browser.
 
-The **Images** section contains duplicate detection, renaming, and detection
-sensitivity. Its organization mode only controls destructive image
-actions: simulation reports what would be separated or renamed, while apply
-performs those changes. If apply is selected immediately afterward, Similaris
-reuses the validated simulation while the files remain unchanged. It also writes
-`duplicates/report.txt`, mapping each separated copy to the retained image and
-their resolutions. The **Convert** section groups photo and video conversion in
+**Edit** opens one image at a time for cropping, rotating, adjusting colors,
+brushing over unwanted objects, and expanding the edges. Save the result as a
+PNG copy. The quick tools work offline with the app's existing dependencies.
+**Similaris IA** starts disabled. To download about 4.6 GB of models for
+advanced comparison, object removal, generative fill, expansion, and
+upscaling, open **Configure → Similaris IA** and choose **Enable**.
+After setup, the models run offline without a neural processing unit.
+Expand a model card to learn more about it. Confirming **Disable** deletes
+the downloaded models. Enabling Similaris IA again downloads them.
+The advanced modes require a CPU with AVX2, at least four logical processors,
+and 8 GB of usable memory.
+
+**Compare** lets you review similar images and choose which ones to keep. Select **Standardize file names** to rename the images you keep after you confirm the review.
+
+The **Convert** section groups photo and video conversion in
 separate tabs; conversions always preserve originals. The **Image enhancement** section creates PNG files in
 `enhanced` and preserves the originals. A Vulkan-compatible GPU is recommended.
 Video conversion does not compare videos.
@@ -75,38 +84,38 @@ least two selected images. Explicit selection processes only those files.
 Install the Python dependencies first:
 
 ```bash
-python3 -m pip install -r requirements.txt
+python3 -m pip install -r src/similaris_core/requirements.txt
 ```
 
 Preview duplicate detection without modifying files:
 
 ```bash
-python3 photo_organizer.py /path/to/photos
+python3 -m src.similaris_core /path/to/photos
 ```
 
 Move duplicates and rename the remaining images:
 
 ```bash
-python3 photo_organizer.py /path/to/photos --apply --rename
+python3 -m src.similaris_core /path/to/photos --apply --rename
 ```
 
 Convert images and videos while preserving the originals:
 
 ```bash
-python3 photo_organizer.py /path/to/files --convert-all --convert-only
+python3 -m src.similaris_core /path/to/files --convert-all --convert-only
 ```
 
 Enhance all supported images locally at 2x:
 
 ```bash
-python3 photo_organizer.py /path/to/images --enhance-images --enhance-only --enhancement-scale 2
+python3 -m src.similaris_core /path/to/images --enhance-images --enhance-only --enhancement-scale 2
 ```
 
 Use `--jpg-quality 95` to control JPG quality and `--video-quality 18` to
 control the H.264 CRF. Lower CRF values produce higher-quality, larger videos.
 The default value is 20.
 
-Run `python3 photo_organizer.py --help` for every available option. Legacy
+Run `python3 -m src.similaris_core --help` for every available option. Legacy
 Portuguese option names remain supported for compatibility.
 
 ## Build for Windows
@@ -115,7 +124,7 @@ On the Windows build computer, install 64-bit Python 3, the .NET SDK, and the
 Windows App SDK tooling. Then run:
 
 ```powershell
-.\build_winui3.ps1 -Configuration Release
+.\scripts\build_winui3.ps1 -Configuration Release
 ```
 
 The script builds the Python core with PyInstaller and publishes the WinUI 3 application for Windows x64. The initial build requires internet access.
@@ -129,7 +138,7 @@ Create the x64 MSIX package from PowerShell on a computer with the Windows
 10/11 SDK installed:
 
 ```powershell
-.\build_winui3.ps1 -Configuration Release -Package
+.\scripts\build_winui3.ps1 -Configuration Release -Package
 ```
 
 Package identity values are configured in
@@ -190,19 +199,27 @@ dotnet run --project .\src\Similaris.WinUI\Similaris.WinUI.csproj -c Debug
 ```
 
 A interface detecta automaticamente o idioma do sistema. A navegação lateral
-adaptativa oferece Organizar, Converter, Aprimorar e Configurações. Idioma,
-aparência, apoio e avisos de licença ficam em Configurações. Por padrão, a
+adaptativa oferece Comparar, Compactar, Converter, Aprimorar, Editar
+e Configurar. Idioma, aparência, apoio e avisos de licença ficam em Configurar. Por padrão, a
 aparência acompanha o sistema operacional e pode ser fixada em Claro ou Escuro.
 A guia **Apoie** explica como as contribuições ajudam o projeto e abre a página
 configurada de doação do PayPal no navegador padrão.
 
-A seção **Imagens** contém detecção de duplicatas, renomeação e sensibilidade.
-Seu modo de organização controla somente ações que alteram
-imagens: a simulação informa o que seria separado ou renomeado, enquanto aplicar
-realiza essas mudanças. Ao aplicar logo depois, o Similaris reutiliza a simulação
-validada enquanto os arquivos permanecerem inalterados. Também gera o arquivo
-`duplicates/report.txt`, relacionando cada cópia separada à imagem mantida e às
-respectivas resoluções. A seção **Converter** agrupa as conversões de fotos e
+**Editar** abre uma imagem por vez para recortar, girar, ajustar cores, pintar
+sobre objetos indesejados e ampliar as bordas. Salve o resultado como uma cópia
+em PNG. As ferramentas rápidas funcionam offline com os componentes do aplicativo.
+O **Similaris IA** vem desativado. Para baixar cerca de 4,6 GB de modelos
+de comparação avançada, remoção de objetos, preenchimento, expansão e
+ampliação de imagens, vá a **Configurar → Similaris IA** e selecione
+**Ativar**. Depois, os modelos funcionam offline, sem unidade neural.
+Expanda um cartão para saber mais sobre o modelo. Ao confirmar **Desativar**,
+os modelos baixados são excluídos. Para reativar, é preciso baixá-los novamente.
+Os modos avançados exigem um processador com AVX2, pelo menos quatro
+processadores lógicos e 8 GB de memória utilizável.
+
+Em **Comparar**, revise as imagens semelhantes e escolha quais quer manter. Marque **Padronizar nomes dos arquivos** para renomear as imagens mantidas após confirmar a revisão.
+
+A seção **Converter** agrupa as conversões de fotos e
 vídeos em abas e sempre preserva os originais. A seção **Melhoria de imagens**
 cria arquivos PNG em `enhanced`, preserva os originais e recomenda uma GPU
 compatível com Vulkan. A conversão de vídeos não compara vídeos.
@@ -216,32 +233,32 @@ imagens selecionadas. Na seleção explícita, somente esses arquivos são proce
 Instale as dependências e simule a detecção sem alterar arquivos:
 
 ```bash
-python3 -m pip install -r requirements.txt
-python3 photo_organizer.py /caminho/para/as/fotos
+python3 -m pip install -r src/similaris_core/requirements.txt
+python3 -m src.similaris_core /caminho/para/as/fotos
 ```
 
 Mover duplicatas e renomear as imagens restantes:
 
 ```bash
-python3 photo_organizer.py /caminho/para/as/fotos --apply --rename
+python3 -m src.similaris_core /caminho/para/as/fotos --apply --rename
 ```
 
 Converter imagens e vídeos preservando os originais:
 
 ```bash
-python3 photo_organizer.py /caminho/para/os/arquivos --convert-all --convert-only
+python3 -m src.similaris_core /caminho/para/os/arquivos --convert-all --convert-only
 ```
 
 Melhorar localmente todas as imagens compatíveis em 2x:
 
 ```bash
-python3 photo_organizer.py /caminho/para/as/imagens --enhance-images --enhance-only --enhancement-scale 2
+python3 -m src.similaris_core /caminho/para/as/imagens --enhance-images --enhance-only --enhancement-scale 2
 ```
 
 Use `--jpg-quality 95` para controlar a qualidade do JPG e
 `--video-quality 18` para controlar o CRF do H.264. Valores CRF menores geram
 vídeos de maior qualidade e tamanho; o padrão é 20. Execute
-`python3 photo_organizer.py --help` para consultar todas as opções. Os nomes
+`python3 -m src.similaris_core --help` para consultar todas as opções. Os nomes
 antigos das opções em português continuam disponíveis por compatibilidade.
 
 ### Construção para Windows
@@ -250,7 +267,7 @@ No Windows, instale o Python 3 de 64 bits, o .NET SDK e as ferramentas do
 Windows App SDK. Depois execute:
 
 ```powershell
-.\build_winui3.ps1 -Configuration Release
+.\scripts\build_winui3.ps1 -Configuration Release
 ```
 
 O script gera o core Python com PyInstaller e publica a aplicação WinUI 3 para Windows x64. A primeira construção requer acesso à internet para baixar FFmpeg e Real-ESRGAN.
@@ -261,7 +278,7 @@ Crie o pacote MSIX x64 no PowerShell de um computador com o Windows 10/11 SDK
 instalado:
 
 ```powershell
-.\build_winui3.ps1 -Configuration Release -Package
+.\scripts\build_winui3.ps1 -Configuration Release -Package
 ```
 
 Os dados de identidade do pacote são configurados em
@@ -320,20 +337,29 @@ dotnet run --project .\src\Similaris.WinUI\Similaris.WinUI.csproj -c Debug
 ```
 
 La interfaz detecta automáticamente el idioma del sistema. La navegación lateral
-adaptable ofrece Organizar, Convertir, Mejorar y Configuración. El idioma, la
+adaptable ofrece Comparar, Comprimir, Convertir, Mejorar, Editar y
+Configurar. El idioma, la
 apariencia, el apoyo y los avisos de licencia se administran desde
-Configuración. La apariencia sigue el sistema operativo de forma predeterminada
+Configurar. La apariencia sigue el sistema operativo de forma predeterminada
 y se puede fijar en Claro u Oscuro.
 La pestaña **Apoyar** explica cómo ayudan las contribuciones al proyecto y abre
 la página configurada de donación de PayPal en el navegador predeterminado.
 
-La sección **Imágenes** contiene detección de duplicados, renombrado y
-sensibilidad. Su modo de organización controla únicamente las
-acciones que modifican imágenes: la simulación informa qué se separaría o
-renombraría, mientras que aplicar realiza esos cambios.
-Al aplicar inmediatamente después, Similaris reutiliza la simulación validada
-mientras los archivos no hayan cambiado. También crea `duplicates/report.txt`,
-que relaciona cada copia separada con la imagen conservada y sus resoluciones.
+**Editar** abre una imagen a la vez para recortar, girar, ajustar colores,
+pintar sobre objetos no deseados y ampliar los bordes. Guarda el resultado como
+una copia en PNG. Las herramientas rápidas funcionan sin conexión con los
+componentes de la aplicación. **Similaris IA** está desactivado de forma
+predeterminada. Abre **Configurar → Similaris IA** y selecciona **Activar**
+para descargar unos 4,6 GB de modelos de comparación avanzada,
+eliminación de objetos, relleno, expansión y ampliación de imágenes. Después,
+los modelos funcionan sin conexión y sin unidad de procesamiento neuronal.
+Expande una tarjeta para saber más sobre el modelo. Al confirmar **Desactivar**,
+se eliminan los modelos descargados. Para volver a activar la IA, es necesario descargarlos de nuevo.
+Los modos avanzados requieren una CPU con AVX2, al menos cuatro procesadores lógicos y 8 GB
+de memoria utilizable.
+
+En **Comparar**, revisa las imágenes parecidas y elige cuáles quieres conservar. Marca **Estandarizar nombres de archivo** para renombrar las imágenes conservadas después de confirmar la revisión.
+
 La sección **Convertir** agrupa fotos y vídeos en pestañas y siempre conserva los
 originales. La sección **Mejora de imágenes** crea archivos PNG en `enhanced`, conserva los
 originales y recomienda una GPU compatible con Vulkan. La conversión de vídeos
@@ -348,32 +374,32 @@ dos imágenes seleccionadas. La selección explícita procesa solo esos archivos
 Instale las dependencias y simule la detección sin modificar archivos:
 
 ```bash
-python3 -m pip install -r requirements.txt
-python3 photo_organizer.py /ruta/a/las/fotos
+python3 -m pip install -r src/similaris_core/requirements.txt
+python3 -m src.similaris_core /ruta/a/las/fotos
 ```
 
 Mover duplicados y renombrar las imágenes restantes:
 
 ```bash
-python3 photo_organizer.py /ruta/a/las/fotos --apply --rename
+python3 -m src.similaris_core /ruta/a/las/fotos --apply --rename
 ```
 
 Convertir imágenes y vídeos conservando los originales:
 
 ```bash
-python3 photo_organizer.py /ruta/a/los/archivos --convert-all --convert-only
+python3 -m src.similaris_core /ruta/a/los/archivos --convert-all --convert-only
 ```
 
 Mejorar localmente todas las imágenes compatibles en 2x:
 
 ```bash
-python3 photo_organizer.py /ruta/a/las/imágenes --enhance-images --enhance-only --enhancement-scale 2
+python3 -m src.similaris_core /ruta/a/las/imágenes --enhance-images --enhance-only --enhancement-scale 2
 ```
 
 Use `--jpg-quality 95` para controlar la calidad del JPG y
 `--video-quality 18` para controlar el CRF de H.264. Los valores CRF más bajos
 producen vídeos de mayor calidad y tamaño; el valor predeterminado es 20.
-Ejecute `python3 photo_organizer.py --help` para consultar todas las opciones.
+Ejecute `python3 -m src.similaris_core --help` para consultar todas las opciones.
 Los nombres antiguos de las opciones en portugués siguen disponibles por
 compatibilidad.
 
@@ -383,7 +409,7 @@ En Windows, instale Python 3 de 64 bits, el .NET SDK y las herramientas de
 Windows App SDK. Luego ejecute:
 
 ```powershell
-.\build_winui3.ps1 -Configuration Release
+.\scripts\build_winui3.ps1 -Configuration Release
 ```
 
 El script genera el core Python con PyInstaller y publica la aplicación WinUI 3 para Windows x64. La primera construcción requiere acceso a Internet para descargar FFmpeg y Real-ESRGAN.
@@ -394,7 +420,7 @@ Cree el paquete MSIX x64 desde PowerShell en un equipo con Windows 10/11 SDK
 instalado:
 
 ```powershell
-.\build_winui3.ps1 -Configuration Release -Package
+.\scripts\build_winui3.ps1 -Configuration Release -Package
 ```
 
 Los datos de identidad del paquete se configuran en

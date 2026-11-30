@@ -36,14 +36,22 @@
     <ApplicationDefinition Remove="obj\**\*.xaml" />
     <ApplicationDefinition Remove="obj-verify\**\*.xaml" />
     <Content Include="..\..\assets\similaris-icon.png" Link="Assets\similaris-icon.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\assets\similaris-logo-light.png" Link="Assets\similaris-logo-light.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\assets\similaris-logo-dark.png" Link="Assets\similaris-logo-dark.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\assets\similaris-icon.ico" Link="Assets\similaris-icon.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\packaging\assets\*.png" Link="Assets\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="..\..\assets\squeezenet11.onnx" Link="Python\assets\squeezenet11.onnx" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="..\..\assets\SqueezeNet-LICENSE.txt" Link="Licenses\SqueezeNet-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="..\..\photo_organizer.py" Link="Python\photo_organizer.py" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="..\..\requirements.txt" Link="Python\requirements.txt" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="..\..\dist\python-core\SimilarisCore\**\*" Link="Python\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\similaris_core\*.py" Link="Python\similaris_core\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\similaris_core\requirements.txt" Link="Python\requirements.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\dist\python-core\SimilarisCore\**\*"
+             Exclude="..\..\dist\python-core\SimilarisCore\_internal\onnxruntime\datasets\**\*"
+             Link="Python\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\dist\ai-runtime\*.dll;..\..\dist\ai-runtime\*.txt;..\..\dist\ai-runtime\sd-cli.exe" Link="AiRuntime\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\packaging\licenses\*.txt" Link="Licenses\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\THIRD_PARTY_NOTICES.txt" Link="Licenses\THIRD_PARTY_NOTICES.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\LICENSE" Link="Licenses\LICENSE" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <Target Name="VerifyAiRuntime" BeforeTargets="PrepareForBuild" Condition="'$(GenerateAppxPackageOnBuild)' == 'true'">
+    <Error Condition="!Exists('$(MSBuildProjectDirectory)\..\..\dist\ai-runtime\sd-cli.exe')"
+           Text="Missing the AI runtime. Build the package with scripts/build_winui3.ps1 -Package." />
+  </Target>
 </Project>
