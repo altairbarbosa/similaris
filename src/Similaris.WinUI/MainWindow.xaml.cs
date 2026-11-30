@@ -5,7 +5,8 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Similaris.WinUI.Models;
-using Similaris.WinUI.Services;
+using Similaris.WinUI.Infrastructure.AI;
+using Similaris.WinUI.Infrastructure.Python;
 using Windows.Graphics;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage.Pickers;
@@ -27,7 +28,6 @@ public sealed partial class MainWindow : Window
     private TextBlock? liveLogText;
     private ScrollViewer? liveLogScrollViewer;
     private double estimatedProgress;
-    private string? lastCoreError;
     private bool initialized;
 
     public MainWindow()
@@ -46,9 +46,13 @@ public sealed partial class MainWindow : Window
         SelectComboByTag(LanguageCombo, currentLanguage);
         SelectComboByTag(ThemeCombo, "system");
         ApplyLanguage();
+        Closed += (_, _) =>
+        {
+            CloseAiSettings();
+            CloseEditor();
+        };
         LoadLicenses();
         UpdatePage(CoreOperation.Compare);
-        UpdateRenamePrefixState();
         UpdateConversionOptionsState();
         initialized = true;
     }
@@ -117,21 +121,51 @@ public sealed partial class MainWindow : Window
 
     private async void ChooseOutputButton_Click(object sender, RoutedEventArgs e)
     {
+        var compare = currentOperation == CoreOperation.Compare;
         var folder = await PickFolderAsync();
         if (!string.IsNullOrWhiteSpace(folder))
-        {
-            OutputPathBox.Text = folder;
-        }
+            SetOutputFolder(compare, folder);
     }
 
     private void ClearOutputButton_Click(object sender, RoutedEventArgs e)
     {
-        OutputPathBox.Text = string.Empty;
+        SetOutputFolder(currentOperation == CoreOperation.Compare, string.Empty);
     }
 
-    private void RenameFilesCheck_Changed(object sender, RoutedEventArgs e)
+    private string comparisonOutputFolder = string.Empty;
+    private string processingOutputFolder = string.Empty;
+
+    private void SetOutputFolder(bool compare, string folder)
     {
-        UpdateRenamePrefixState();
+        if (compare)
+            comparisonOutputFolder = folder;
+        else
+            processingOutputFolder = folder;
+        UpdateDestination();
+    }
+
+    private void UpdateDestination()
+    {
+        var compare = currentOperation == CoreOperation.Compare;
+        OutputPathBox.Text = compare ? comparisonOutputFolder : processingOutputFolder;
+        OutputPathBox.PlaceholderText = T(compare ? "compare_destination_placeholder" : "destination_placeholder");
+        DestinationDescriptionText.Text = T(compare ? "compare_destination_description" : "destination_description");
+    }
+
+    private void EnableRenameCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (RenamePrefixBox is not null)
+            RenamePrefixBox.Visibility = EnableRenameCheck.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void RenameLayout_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        var sideBySide = e.NewSize.Width >= 520;
+        Grid.SetColumnSpan(EnableRenameCheck, sideBySide ? 1 : 2);
+        Grid.SetRow(RenamePrefixBox, sideBySide ? 0 : 1);
+        Grid.SetColumn(RenamePrefixBox, sideBySide ? 1 : 0);
+        Grid.SetColumnSpan(RenamePrefixBox, sideBySide ? 1 : 2);
+        RenamePrefixBox.Margin = sideBySide ? new Thickness(24, 0, 0, 0) : new Thickness(0, 12, 0, 0);
     }
 
     private void ConvertTypeOptions_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -139,14 +173,28 @@ public sealed partial class MainWindow : Window
         UpdateConversionOptionsState();
     }
 
-    private async void StartButton_Click(object sender, RoutedEventArgs e)
+    private bool CanStartOperation()
     {
+        if (runCancellation is not null)
+            return false;
+        if (currentOperation == CoreOperation.Enhance && !AiAvailable)
+            return false;
         if (string.IsNullOrWhiteSpace(SourcePathBox.Text))
         {
             ShowStatus(T("source_required"), T("source_required_message"), InfoBarSeverity.Warning);
-            return;
+            return false;
         }
+        return true;
+    }
 
+    private async void StartButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (CanStartOperation())
+            await RunOperationAsync(BuildRequest(currentOperation));
+    }
+
+    private async Task RunOperationAsync(CoreOperationRequest request)
+    {
         runCancellation = new CancellationTokenSource();
         SetRunningState(true);
         LogBox.Text = string.Empty;
@@ -155,20 +203,18 @@ public sealed partial class MainWindow : Window
             liveLogText.Text = string.Empty;
         }
         estimatedProgress = 0;
-        lastCoreError = null;
         OperationProgress.Value = 0;
         OperationProgress.IsIndeterminate = false;
         ProgressPercentText.Text = "0%";
         CurrentStepText.Text = T("starting");
         ShowStatus(T("running"), T("running_message"), InfoBarSeverity.Informational);
 
-        var request = BuildRequest();
         var stopwatch = Stopwatch.StartNew();
-        string? compressionSummary = null;
+        string? operationSummary = null;
         var progress = new Progress<CoreProgressEvent>(message =>
         {
             if (request.Operation == CoreOperation.Compress && !message.IsError)
-                compressionSummary = message.Message;
+                operationSummary = message.Message;
             OnCoreProgress(message);
         });
 
@@ -184,19 +230,19 @@ public sealed partial class MainWindow : Window
                 OperationProgress.Value = 100;
                 ProgressPercentText.Text = "100%";
                 CurrentStepText.Text = T("completed");
-                ShowStatus(T("completed"), compressionSummary ?? string.Format(T("completed_message"), stopwatch.Elapsed), InfoBarSeverity.Success);
+                ShowStatus(T("completed"), operationSummary ?? string.Format(T("completed_message"), stopwatch.Elapsed), InfoBarSeverity.Success);
                 if (request.ReviewManifest is not null)
-                    await ReviewPhotosAsync(request.ReviewManifest);
+                {
+                    SetRunningState(true, canCancel: false);
+                    await ReviewPhotosAsync(request);
+                }
             }
             else
             {
                 OperationProgress.IsIndeterminate = false;
                 ProgressPercentText.Text = T("progress_error");
                 CurrentStepText.Text = T("completed_errors");
-                var errorMessage = string.IsNullOrWhiteSpace(lastCoreError)
-                    ? string.Format(T("exit_code_message"), exitCode)
-                    : lastCoreError;
-                ShowStatus(T("completed_errors"), errorMessage, InfoBarSeverity.Error);
+                ShowStatus(T("completed_errors"), T("operation_error_message"), InfoBarSeverity.Error);
             }
         }
         catch (OperationCanceledException)
@@ -212,7 +258,7 @@ public sealed partial class MainWindow : Window
             ProgressPercentText.Text = T("progress_error");
             CurrentStepText.Text = T("could_not_start");
             AppendLog(ex.ToString(), isError: true);
-            ShowStatus(T("could_not_start"), ex.Message, InfoBarSeverity.Error);
+            ShowStatus(T("could_not_start"), T("operation_error_message"), InfoBarSeverity.Error);
         }
         finally
         {
@@ -241,8 +287,9 @@ public sealed partial class MainWindow : Window
             "compare" => CoreOperation.Compare,
             "convert" => CoreOperation.Convert,
             "enhance" => CoreOperation.Enhance,
+            "edit" => CoreOperation.Edit,
             "settings" => CoreOperation.Settings,
-            _ => CoreOperation.Organize
+            _ => CoreOperation.Compare
         };
         UpdatePage(currentOperation);
     }
@@ -317,18 +364,19 @@ public sealed partial class MainWindow : Window
     {
         var selected = sender.SelectedItem;
         AppearanceSettingsPanel.Visibility = selected == AppearanceSelectorItem ? Visibility.Visible : Visibility.Collapsed;
+        AiSettingsPanel.Visibility = selected == AiSelectorItem ? Visibility.Visible : Visibility.Collapsed;
         SupportSettingsPanel.Visibility = selected == SupportSelectorItem ? Visibility.Visible : Visibility.Collapsed;
         LicensesSettingsPanel.Visibility = selected == LicensesSelectorItem ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void SensitivityOptions_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        ArrangeSensitivity(e.NewSize.Width, currentOperation == CoreOperation.Compare);
+        ArrangeSensitivity(e.NewSize.Width);
     }
 
-    private void ArrangeSensitivity(double width, bool compare)
+    private void ArrangeSensitivity(double width)
     {
-        int count = compare ? 4 : 3;
+        int count = SensitivityOptions.Children.Count;
         int columns = width >= count * 156 ? count : width >= 312 ? 2 : 1;
         int rows = (count + columns - 1) / columns;
         while (SensitivityOptions.RowDefinitions.Count < rows)
@@ -341,7 +389,7 @@ public sealed partial class MainWindow : Window
         {
             SensitivityOptions.ColumnDefinitions[i].Width = i < columns ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
             Grid.SetColumn((FrameworkElement)SensitivityOptions.Children[i], i % columns);
-            Grid.SetRow((FrameworkElement)SensitivityOptions.Children[i], i < count ? i / columns : 0);
+            Grid.SetRow((FrameworkElement)SensitivityOptions.Children[i], i / columns);
         }
     }
 
@@ -356,15 +404,17 @@ public sealed partial class MainWindow : Window
         var compactHeader = viewportWidth < 700;
         PageHeader.Padding = new Thickness(24, RootNavigation.DisplayMode == NavigationViewDisplayMode.Minimal ? 48 : 20, 24, 20);
         Grid.SetColumnSpan(HeaderText, compactHeader ? 2 : 1);
-        Grid.SetColumn(ActionButtonsPanel, compactHeader ? 0 : 1);
-        Grid.SetRow(ActionButtonsPanel, compactHeader ? 1 : 0);
-        Grid.SetColumnSpan(ActionButtonsPanel, compactHeader ? 2 : 1);
-        HeaderLayout.RowSpacing = compactHeader && ActionButtonsPanel.Visibility == Visibility.Visible ? 10 : 0;
+        var headerActions = currentOperation == CoreOperation.Edit ? EditorFileButtons : ActionButtonsPanel;
+        Grid.SetColumn(headerActions, compactHeader ? 0 : 1);
+        Grid.SetRow(headerActions, compactHeader ? 1 : 0);
+        Grid.SetColumnSpan(headerActions, compactHeader ? 2 : 1);
+        HeaderLayout.RowSpacing = compactHeader && headerActions.Visibility == Visibility.Visible ? 10 : 0;
 
-        var shouldStackSidePanel = viewportWidth < 1120;
-        var shouldUseWideCards = viewportWidth >= 1480;
+        var shouldStackSidePanel = viewportWidth < 1240;
         var contentMaxWidth = shouldStackSidePanel ? 920 : 1600;
         var contentWidth = Math.Max(0, Math.Min(viewportWidth, contentMaxWidth));
+        var shouldUseWideCards = contentWidth - MainContentGrid.Padding.Left - MainContentGrid.Padding.Right
+            - (shouldStackSidePanel ? 0 : 384) >= 790;
 
         MainContentGrid.ColumnDefinitions[1].Width = shouldStackSidePanel
             ? new GridLength(0)
@@ -392,7 +442,7 @@ public sealed partial class MainWindow : Window
         Grid.SetColumnSpan(DestinationCard, shouldUseWideCards ? 1 : 2);
 
         var operationRow = shouldUseWideCards ? 1 : 2;
-        foreach (var page in new[] { OrganizePage, ConvertPage, EnhancePage })
+        foreach (var page in new FrameworkElement[] { ComparePage, ConvertPage, EnhancePage })
         {
             Grid.SetRow(page, operationRow);
             Grid.SetColumn(page, 0);
@@ -455,17 +505,21 @@ public sealed partial class MainWindow : Window
         });
     }
 
-    private CoreOperationRequest BuildRequest()
+    private CoreOperationRequest BuildRequest(CoreOperation operation)
     {
+        var sensitivity = GetSelectedSensitivity();
+        var comparisonModel = operation == CoreOperation.Compare && sensitivity == "ai" && AiAvailable
+            ? aiModels.ModelPath(AiModelInstallation.ComparisonModel) : null;
+        if (sensitivity == "ai" && comparisonModel is null)
+            sensitivity = "balanced";
         return new CoreOperationRequest(
-            currentOperation,
+            operation,
             GetSourceFolderForRequest(),
             selectedSourceFiles.ToArray(),
-            currentOperation == CoreOperation.Compare || string.IsNullOrWhiteSpace(OutputPathBox.Text) ? null : OutputPathBox.Text,
-            currentOperation == CoreOperation.Organize,
-            RenameFilesCheck.IsChecked == true,
-            string.IsNullOrWhiteSpace(RenamePrefixBox.Text) ? "img" : RenamePrefixBox.Text.Trim(),
-            true,
+            operation == CoreOperation.Rename || string.IsNullOrWhiteSpace(OutputPathBox.Text) ? null : OutputPathBox.Text,
+            operation == CoreOperation.Compare && EnableRenameCheck.IsChecked == true
+                ? string.IsNullOrWhiteSpace(RenamePrefixBox.Text) ? "img" : RenamePrefixBox.Text.Trim()
+                : null,
             IsImageConversionMode(),
             !IsImageConversionMode(),
             GetSelectedTag(ImageFormatCombo),
@@ -474,8 +528,20 @@ public sealed partial class MainWindow : Window
             GetVideoCrfFromQuality(),
             int.Parse(GetSelectedTag(EnhancementScaleCombo)),
             GetSelectedTag(EnhancementModelCombo),
-            GetSelectedSensitivity(),
-            currentLanguage);
+            sensitivity,
+            currentLanguage,
+            SimilarityModel: comparisonModel,
+            EnhancementModelDirectory: operation == CoreOperation.Enhance ? aiModels.EnhancementDirectory : null);
+    }
+
+    private void RefreshCompareAiDescription()
+    {
+        var available = AiAvailable;
+        if (!available && SensitivityAiItem.IsChecked == true)
+            SensitivityBalancedItem.IsChecked = true;
+        SensitivityAiItem.IsEnabled = available;
+        SensitivityAiHint.Text = T("ai_advanced_hint");
+        ToolTipService.SetToolTip(SensitivityAiArea, available ? T("ai_advanced_tooltip") : E(AiUnavailableKey));
     }
 
     private async Task<string?> PickFolderAsync()
@@ -517,24 +583,21 @@ public sealed partial class MainWindow : Window
 
     private void UpdatePage(CoreOperation operation)
     {
-        OperationContent.Visibility = operation == CoreOperation.Settings ? Visibility.Collapsed : Visibility.Visible;
+        var showOperation = operation is not (CoreOperation.Settings or CoreOperation.Edit);
+        OperationContent.Visibility = showOperation ? Visibility.Visible : Visibility.Collapsed;
+        ImageEditorPage.Visibility = operation == CoreOperation.Edit ? Visibility.Visible : Visibility.Collapsed;
+        EditorFileButtons.Visibility = ImageEditorPage.Visibility;
+        MainScrollViewer.Visibility = operation == CoreOperation.Edit ? Visibility.Collapsed : Visibility.Visible;
         SettingsPage.Visibility = operation == CoreOperation.Settings ? Visibility.Visible : Visibility.Collapsed;
-        SidePanel.Visibility = operation == CoreOperation.Settings ? Visibility.Collapsed : Visibility.Visible;
-        ActionButtonsPanel.Visibility = operation == CoreOperation.Settings ? Visibility.Collapsed : Visibility.Visible;
+        SidePanel.Visibility = OperationContent.Visibility;
+        ActionButtonsPanel.Visibility = OperationContent.Visibility;
 
         var compare = operation == CoreOperation.Compare;
-        ArrangeSensitivity(SensitivityOptions.ActualWidth, compare);
-        SensitivityAiItem.Visibility = compare ? Visibility.Visible : Visibility.Collapsed;
-        if (!compare && GetSelectedSensitivity() == "ai") SensitivityBalancedItem.IsChecked = true;
-        DestinationCard.Visibility = compare ? Visibility.Collapsed : Visibility.Visible;
-        SensitivityLabelText.Visibility = compare ? Visibility.Collapsed : Visibility.Visible;
-        RenameFilesCheck.Visibility = compare ? Visibility.Collapsed : Visibility.Visible;
-        UpdateRenamePrefixState();
-        OrganizeSectionTitleText.Text = T(compare ? "sensitivity" : "organize_section_title");
-        OrganizeSectionDescriptionText.Visibility = compare ? Visibility.Collapsed : Visibility.Visible;
-        OrganizePage.Visibility = compare || operation == CoreOperation.Organize ? Visibility.Visible : Visibility.Collapsed;
+        UpdateDestination();
+        ComparePage.Visibility = compare ? Visibility.Visible : Visibility.Collapsed;
         ConvertPage.Visibility = operation == CoreOperation.Convert ? Visibility.Visible : Visibility.Collapsed;
         EnhancePage.Visibility = operation == CoreOperation.Enhance ? Visibility.Visible : Visibility.Collapsed;
+        StartButton.IsEnabled = runCancellation is null && (operation != CoreOperation.Enhance || AiAvailable);
 
         switch (operation)
         {
@@ -546,44 +609,37 @@ public sealed partial class MainWindow : Window
             case CoreOperation.Compare:
                 PageTitleText.Text = T("compare");
                 PageDescriptionText.Text = T("compare_hint");
+                RefreshCompareAiDescription();
                 SetAction(StartButton, Symbol.Find, T("scan"));
                 break;
             case CoreOperation.Convert:
-                PageTitleText.Text = T("convert_title");
+                PageTitleText.Text = T("nav_convert");
                 PageDescriptionText.Text = T("convert_description");
                 SetAction(StartButton, Symbol.Switch, T("start_convert"));
                 break;
             case CoreOperation.Enhance:
-                PageTitleText.Text = T("enhance_title");
+                PageTitleText.Text = T("nav_enhance");
                 PageDescriptionText.Text = T("enhance_description");
                 SetAction(StartButton, Symbol.Repair, T("start_enhance"));
                 break;
-            case CoreOperation.Settings:
-                PageTitleText.Text = T("settings_title");
-                PageDescriptionText.Text = T("settings_description");
+            case CoreOperation.Edit:
+                PageTitleText.Text = E("edit");
+                PageDescriptionText.Text = E("description");
                 break;
-            default:
-                PageTitleText.Text = T("organize_title");
-                PageDescriptionText.Text = T("organize_description");
-                SetAction(StartButton, Symbol.Folder, T("start_organize"));
+            case CoreOperation.Settings:
+                PageTitleText.Text = T("nav_settings");
+                PageDescriptionText.Text = T("settings_description");
                 break;
         }
 
         DispatcherQueue.TryEnqueue(ApplyResponsiveLayout);
     }
 
-    private void SetRunningState(bool running)
+    private void SetRunningState(bool running, bool canCancel = true)
     {
         ViewLogButton.IsEnabled = !running || currentOperation != CoreOperation.Compare;
-        StartButton.IsEnabled = !running;
-        CancelButton.IsEnabled = running;
-    }
-
-    private void UpdateRenamePrefixState()
-    {
-        RenamePrefixPanel.Visibility = currentOperation == CoreOperation.Organize && RenameFilesCheck.IsChecked == true
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+        StartButton.IsEnabled = !running && (currentOperation != CoreOperation.Enhance || AiAvailable);
+        CancelButton.IsEnabled = running && canCancel;
     }
 
     private void UpdateConversionOptionsState()
@@ -600,10 +656,6 @@ public sealed partial class MainWindow : Window
 
     private void OnCoreProgress(CoreProgressEvent progress)
     {
-        if (progress.IsError)
-        {
-            lastCoreError = progress.Message;
-        }
         AppendLog(progress.Message, progress.IsError);
         CurrentStepText.Text = DescribeProgressMessage(progress.Message, progress.IsError);
         if (progress.Progress is { } value)
@@ -737,10 +789,10 @@ public sealed partial class MainWindow : Window
     {
         CompressNavItem.Content = T("compress");
         CompareNavItem.Content = T("compare");
-        OrganizeNavItem.Content = T("nav_organize");
         ConvertNavItem.Content = T("nav_convert");
         EnhanceNavItem.Content = T("nav_enhance");
         SettingsNavItem.Content = T("nav_settings");
+        ApplyEditorLanguage();
         SetAction(CancelButton, Symbol.Cancel, T("cancel"));
         SetAction(ChooseOutputButton, Symbol.Folder, T("choose"));
         SetAction(ClearOutputButton, Symbol.Clear, T("clear"));
@@ -755,17 +807,13 @@ public sealed partial class MainWindow : Window
         SourceModeFilesRadio.Content = T("source_mode_files");
         SetAction(ChooseSourceButton, IsFileSourceMode() ? Symbol.Document : Symbol.Folder, T("choose"));
         DestinationTitleText.Text = T("destination");
-        DestinationDescriptionText.Text = T("destination_description");
-        OutputPathBox.PlaceholderText = T("destination_placeholder");
+        UpdateDestination();
 
-        OrganizeSectionTitleText.Text = T("organize_section_title");
-        OrganizeSectionDescriptionText.Text = T("organize_section_description");
-        RenameFilesCheck.Content = T("rename_files");
-        RenamePrefixBox.Header = T("rename_prefix");
-        RenameExampleText.Text = T("rename_example");
+        CompareSectionTitleText.Text = T("sensitivity");
+        EnableRenameCheck.Content = T("rename_files");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(RenamePrefixBox, T("rename_prefix"));
         SensitivityAiText.Text = T("ai_mode");
-        SensitivityAiHint.Text = T("ai_hint");
-        SensitivityLabelText.Text = T("sensitivity");
+        RefreshCompareAiDescription();
         SensitivitySaferText.Text = T("sensitivity_safer");
         SensitivityBalancedText.Text = T("sensitivity_balanced");
         SensitivityBroaderText.Text = T("sensitivity_broader");
@@ -784,7 +832,9 @@ public sealed partial class MainWindow : Window
         VideoQualityText.Text = T("video_quality");
 
         EnhanceSectionTitleText.Text = T("enhance_section_title");
-        EnhanceSectionDescriptionText.Text = T("enhance_section_description");
+        UpdateEnhanceAiState();
+        RefreshAiSettings();
+        ApplyAiModelCatalogLanguage();
         EnhancementScaleCombo.Header = T("upscale");
         EnhancementModelCombo.Header = T("image_type");
         EnhancementPhotoItem.Content = T("photo");
@@ -828,7 +878,11 @@ public sealed partial class MainWindow : Window
             var path = candidates.FirstOrDefault(File.Exists);
             if (path is not null)
             {
-                LicensesBox.Text = File.ReadAllText(path);
+                var notices = File.ReadAllText(path);
+                var modelLicense = Path.Combine(Path.GetDirectoryName(path)!, "StableDiffusion-LICENSE.txt");
+                if (File.Exists(modelLicense))
+                    notices += Environment.NewLine + Environment.NewLine + File.ReadAllText(modelLicense);
+                LicensesBox.Text = notices;
                 return;
             }
             directory = directory.Parent;
@@ -873,6 +927,8 @@ public sealed partial class MainWindow : Window
 
     private string GetSelectedSensitivity()
     {
+        if (SensitivityAiItem.IsChecked == true)
+            return "ai";
         return SensitivityOptions.Children.OfType<RadioButton>().FirstOrDefault(item => item.IsChecked == true)?.Tag?.ToString() ?? "balanced";
     }
 
@@ -898,19 +954,28 @@ public sealed partial class MainWindow : Window
     {
         ["en-US"] = new()
         {
-            ["nav_organize"] = "Organize", ["nav_convert"] = "Convert", ["nav_enhance"] = "Enhance", ["nav_settings"] = "Settings",
-            ["pane_subtitle"] = "Python-powered media tools", ["brand_description"] = "Find duplicate images, convert media, and enhance images locally.",
-            ["compare"] = "Compare photos",
+            ["nav_convert"] = "Convert", ["nav_enhance"] = "Enhance", ["nav_settings"] = "Configure",
+            ["brand_description"] = "Find duplicate images, convert media, and enhance images locally.",
+            ["compare"] = "Compare",
             ["start_compress"] = "Compress",
             ["scan"] = "Analyze",
-            ["compress"] = "Compress images",
-            ["compress_hint"] = "Optimize JPEG and PNG without quality loss.",
+            ["compress"] = "Compress",
+            ["compress_hint"] = "Make JPG and PNG files smaller without losing quality.",
             ["apply_review"] = "Send to Recycle Bin",
             ["cancel_review"] = "Close without applying",
             ["undo_review"] = "Undo",
             ["review_done"] = "Review complete",
             ["pending_review"] = "Photos marked for recycling: {0}",
-            ["compare_hint"] = "Click the photo to keep. Apply your choices to recycle the others.",
+            ["compare_hint"] = "Choose the photo to keep, then apply your choices.",
+            ["compare_destination_placeholder"] = "Recycle Bin",
+            ["compare_destination_description"] = "Choose a folder for discarded copies. Leave this blank to send them to the Recycle Bin.",
+            ["move_review"] = "Move to folder",
+            ["pending_move_review"] = "Photos to move: {0}. Destination: {1}",
+            ["moved_review"] = "Photos moved",
+            ["rename_action"] = "Rename",
+            ["apply_and_rename"] = "Apply and rename",
+            ["rename_after_review"] = "The images you keep will be renamed in place using names like {0} (1).jpg.",
+            ["renamed_review"] = "Images renamed: {0}",
             ["both"] = "Skip pair",
             ["finish"] = "Finish review",
             ["pair"] = "Pair",
@@ -918,58 +983,66 @@ public sealed partial class MainWindow : Window
             ["empty"] = "No similar photos found.",
             ["changed"] = "File changed since analysis",
             ["preview"] = "Preview unavailable",
-            ["organize_title"] = "Organize images", ["organize_description"] = "Find visual duplicates and standardize file names with the Python core.",
-            ["convert_title"] = "Convert files", ["convert_description"] = "Convert images and videos through the Python core while preserving originals.",
-            ["enhance_title"] = "Enhance images", ["enhance_description"] = "Run local Real-ESRGAN enhancement without moving your originals.",
-            ["settings_title"] = "Settings", ["settings_description"] = "Personalize Similaris, review licenses, and support development.",
+            ["convert_description"] = "Make copies of images and videos in another format.",
+            ["enhance_description"] = "Enlarge images and make them sharper on your computer.",
+            ["settings_description"] = "Personalize Similaris, review licenses, and support development.",
             ["cancel"] = "Cancel", ["choose"] = "Choose", ["choose_files"] = "Choose files...", ["clear"] = "Clear", ["copy"] = "Copy", ["view"] = "View", ["close"] = "Close", ["donate"] = "Donate",
-            ["source"] = "Source", ["source_description"] = "Choose the folder the Python core will process.", ["source_files_description"] = "Choose specific files the Python core will process.",
+            ["source"] = "Source", ["source_description"] = "Choose the folder with the files you want to use.", ["source_files_description"] = "Choose the files you want to use.",
             ["source_placeholder"] = "No source selected", ["source_files_placeholder"] = "No files selected", ["source_mode_folder"] = "Folder", ["source_mode_files"] = "Files",
             ["source_files_selected"] = "{0} files selected", ["source_files_selected_status"] = "Source files selected.",
-            ["destination"] = "Destination", ["destination_description"] = "Leave empty to use the operation's default output folder.", ["destination_placeholder"] = "Default destination",
-            ["organize_section_title"] = "Image organization", ["organize_section_description"] = "Separate duplicate images and optionally standardize file names.",
-            ["rename_files"] = "Standardize file names", ["rename_prefix"] = "Prefix", ["rename_example"] = "Example: img (1).jpg",
-            ["ai_mode"] = "Similaris IA", ["ai_hint"] = "Visual similarity",
+            ["destination"] = "Destination", ["destination_description"] = "Choose where to save the results, or leave this blank to use the default folder.", ["destination_placeholder"] = "Default destination",
+            ["rename_files"] = "Standardize file names", ["rename_prefix"] = "Prefix",
+            ["ai_mode"] = "Similaris IA",
+            ["ai_advanced_hint"] = "Advanced visual similarity",
+            ["ai_advanced_tooltip"] = "Uses the local DINOv2 model to find similar photos.",
             ["sensitivity"] = "Sensitivity", ["sensitivity_safer"] = "Safer", ["sensitivity_balanced"] = "Balanced", ["sensitivity_broader"] = "Broader",
             ["sensitivity_safer_description"] = "More strict.", ["sensitivity_balanced_description"] = "Recommended.", ["sensitivity_broader_description"] = "More matches.",
             ["convert_section_title"] = "File conversion", ["convert_section_description"] = "Choose one media type and create converted copies while preserving originals.",
             ["conversion_type"] = "Conversion type", ["convert_images"] = "Images", ["convert_videos"] = "Videos", ["image_format"] = "Image format", ["video_format"] = "Video format", ["jpg_quality"] = "Image quality", ["video_quality"] = "Video quality",
-            ["enhance_section_title"] = "Image enhancement", ["enhance_section_description"] = "Run Real-ESRGAN locally through the Python core.",
+            ["enhance_section_title"] = "Image enhancement", ["enhance_section_description"] = "Choose how much to enlarge your images and whether they are photos or illustrations.",
             ["upscale"] = "Upscale", ["image_type"] = "Image type", ["photo"] = "Photo", ["illustration"] = "Illustration",
-            ["appearance_title"] = "Appearance and language", ["appearance_description"] = "Personalize Similaris and choose the language used by the Python core.",
+            ["appearance_title"] = "Appearance and language", ["appearance_description"] = "Choose a theme and language for Similaris.",
             ["appearance_tab"] = "Appearance", ["support_tab"] = "Support", ["licenses_tab"] = "Licenses",
             ["language"] = "Language", ["theme"] = "Theme", ["theme_system"] = "System", ["theme_light"] = "Light", ["theme_dark"] = "Dark",
             ["support_title"] = "Support Similaris development", ["support_description"] = "Similaris is free and independently developed. Contributions help keep the project updated.",
             ["licenses_title"] = "Licenses", ["licenses_description"] = "Review the licenses bundled with Similaris and third-party components.", ["licenses_missing"] = "License notices were not found.",
-            ["processing_log"] = "Processing log", ["log_placeholder"] = "Core output will appear here.", ["open_destination"] = "Open destination",
-            ["core_idle"] = "Python core idle", ["core_running"] = "Python core running",
+            ["processing_log"] = "Activity details", ["log_placeholder"] = "Activity details appear here after you start.", ["open_destination"] = "Open destination",
             ["progress"] = "Progress", ["progress_pending"] = "Calculating...", ["progress_error"] = "Error", ["progress_canceled"] = "Canceled",
-            ["waiting_to_start"] = "Waiting to start.", ["starting"] = "Starting Python core...",
-            ["view_log"] = "View execution log", ["step_processing"] = "Processing files", ["step_analyzing"] = "Analyzing files",
-            ["step_comparing"] = "Comparing visual similarity", ["step_converting"] = "Converting media", ["step_enhancing"] = "Enhancing images",
-            ["step_validating"] = "Validating results", ["step_saving"] = "Saving outputs", ["step_finished"] = "Finishing operation", ["step_error"] = "Reviewing an error",
-            ["status_ready"] = "Ready", ["ready_message"] = "Select a source folder to begin.", ["source_selected"] = "Source folder selected.", ["language_updated"] = "Language updated.",
-            ["source_required"] = "Source required", ["source_required_message"] = "Choose a source folder before starting.",
-            ["running"] = "Running", ["running_message"] = "The Python core is processing your files.", ["completed"] = "Completed", ["completed_message"] = "Finished in {0:mm\\:ss}.",
-            ["completed_errors"] = "Completed with errors", ["exit_code_message"] = "The Python core exited with code {0}.", ["canceled"] = "Canceled", ["canceled_message"] = "The operation was canceled.",
+            ["waiting_to_start"] = "Waiting to start.", ["starting"] = "Getting your files ready...",
+            ["view_log"] = "View activity details", ["step_processing"] = "Processing files", ["step_analyzing"] = "Analyzing files",
+            ["step_comparing"] = "Comparing images", ["step_converting"] = "Converting files", ["step_enhancing"] = "Enhancing images",
+            ["step_validating"] = "Checking results", ["step_saving"] = "Saving results", ["step_finished"] = "Finishing operation", ["step_error"] = "A problem occurred",
+            ["status_ready"] = "Ready", ["ready_message"] = "Choose a folder or files to get started.", ["source_selected"] = "Source folder selected.", ["language_updated"] = "Language updated.",
+            ["source_required"] = "Select files to continue", ["source_required_message"] = "Choose a folder or files before starting.",
+            ["running"] = "Running", ["running_message"] = "Similaris is working on your files.", ["completed"] = "Completed", ["completed_message"] = "Finished in {0:mm\\:ss}.",
+            ["completed_errors"] = "Completed with errors", ["operation_error_message"] = "Open the activity details to see what happened.", ["canceled"] = "Canceled", ["canceled_message"] = "The operation was canceled.",
             ["could_not_start"] = "Could not start", ["destination_unavailable"] = "Destination unavailable", ["destination_unavailable_message"] = "Choose an existing destination folder first.",
-            ["start_organize"] = "Organize", ["start_convert"] = "Convert", ["start_enhance"] = "Enhance"
+            ["start_convert"] = "Convert", ["start_enhance"] = "Enhance"
         },
         ["pt-BR"] = new()
         {
-            ["nav_organize"] = "Organizar", ["nav_convert"] = "Converter", ["nav_enhance"] = "Aprimorar", ["nav_settings"] = "Configurações",
-            ["pane_subtitle"] = "Ferramentas de mídia com Python", ["brand_description"] = "Encontre imagens duplicadas, converta mídia e melhore imagens localmente.",
-            ["compare"] = "Comparar fotos",
+            ["nav_convert"] = "Converter", ["nav_enhance"] = "Aprimorar", ["nav_settings"] = "Configurar",
+            ["brand_description"] = "Encontre imagens duplicadas, converta mídia e melhore imagens localmente.",
+            ["compare"] = "Comparar",
             ["start_compress"] = "Compactar",
             ["scan"] = "Analisar",
-            ["compress"] = "Compactar imagens",
-            ["compress_hint"] = "Otimize JPEG e PNG sem perda de qualidade.",
+            ["compress"] = "Compactar",
+            ["compress_hint"] = "Diminua o tamanho dos arquivos JPG e PNG sem perder qualidade.",
             ["apply_review"] = "Enviar à Lixeira",
             ["cancel_review"] = "Fechar sem aplicar",
             ["undo_review"] = "Desfazer",
             ["review_done"] = "Revisão concluída",
             ["pending_review"] = "Fotos marcadas para a Lixeira: {0}",
-            ["compare_hint"] = "Clique na foto que deseja manter. Ao aplicar suas escolhas, as outras vão para a Lixeira.",
+            ["compare_hint"] = "Escolha a foto que deseja manter e depois aplique suas escolhas.",
+            ["compare_destination_placeholder"] = "Lixeira",
+            ["compare_destination_description"] = "Escolha uma pasta para as cópias descartadas. Deixe em branco para enviá-las à Lixeira.",
+            ["move_review"] = "Mover para a pasta",
+            ["pending_move_review"] = "Fotos a mover: {0}. Destino: {1}",
+            ["moved_review"] = "Fotos movidas",
+            ["rename_action"] = "Renomear",
+            ["apply_and_rename"] = "Aplicar e renomear",
+            ["rename_after_review"] = "As imagens mantidas serão renomeadas no mesmo local, com nomes como {0} (1).jpg.",
+            ["renamed_review"] = "Imagens renomeadas: {0}",
             ["both"] = "Pular par",
             ["finish"] = "Encerrar revisão",
             ["pair"] = "Par",
@@ -977,58 +1050,66 @@ public sealed partial class MainWindow : Window
             ["empty"] = "Nenhuma foto semelhante encontrada.",
             ["changed"] = "Arquivo alterado desde a análise",
             ["preview"] = "Prévia indisponível",
-            ["organize_title"] = "Organizar imagens", ["organize_description"] = "Encontre duplicatas visuais e padronize nomes com o core Python.",
-            ["convert_title"] = "Converter arquivos", ["convert_description"] = "Converta imagens e vídeos pelo core Python preservando os originais.",
-            ["enhance_title"] = "Aprimorar imagens", ["enhance_description"] = "Execute melhoria local com Real-ESRGAN sem mover os originais.",
-            ["settings_title"] = "Configurações", ["settings_description"] = "Personalize o Similaris, consulte licenças e apoie o desenvolvimento.",
+            ["convert_description"] = "Crie cópias de imagens e vídeos em outro formato.",
+            ["enhance_description"] = "Aumente o tamanho e melhore a nitidez das imagens no seu computador.",
+            ["settings_description"] = "Personalize o Similaris, consulte licenças e apoie o desenvolvimento.",
             ["cancel"] = "Cancelar", ["choose"] = "Escolher", ["choose_files"] = "Escolher arquivos...", ["clear"] = "Limpar", ["copy"] = "Copiar", ["view"] = "Ver", ["close"] = "Fechar", ["donate"] = "Doar",
-            ["source"] = "Origem", ["source_description"] = "Escolha a pasta que o core Python irá processar.", ["source_files_description"] = "Escolha arquivos específicos que o core Python irá processar.",
+            ["source"] = "Origem", ["source_description"] = "Escolha a pasta onde estão os arquivos que você quer usar.", ["source_files_description"] = "Escolha os arquivos que você quer usar.",
             ["source_placeholder"] = "Nenhuma origem selecionada", ["source_files_placeholder"] = "Nenhum arquivo selecionado", ["source_mode_folder"] = "Pasta", ["source_mode_files"] = "Arquivos",
             ["source_files_selected"] = "{0} arquivos selecionados", ["source_files_selected_status"] = "Arquivos de origem selecionados.",
-            ["destination"] = "Destino", ["destination_description"] = "Deixe vazio para usar o destino padrão da operação.", ["destination_placeholder"] = "Destino padrão",
-            ["organize_section_title"] = "Organização de imagens", ["organize_section_description"] = "Separe imagens duplicadas e, se quiser, padronize os nomes dos arquivos.",
-            ["rename_files"] = "Padronizar nomes dos arquivos", ["rename_prefix"] = "Prefixo", ["rename_example"] = "Exemplo: img (1).jpg",
-            ["ai_mode"] = "Similaris IA", ["ai_hint"] = "Semelhança visual",
+            ["destination"] = "Destino", ["destination_description"] = "Escolha onde salvar os resultados ou deixe em branco para usar a pasta padrão.", ["destination_placeholder"] = "Destino padrão",
+            ["rename_files"] = "Padronizar nomes dos arquivos", ["rename_prefix"] = "Prefixo",
+            ["ai_mode"] = "Similaris IA",
+            ["ai_advanced_hint"] = "Semelhança visual avançada",
+            ["ai_advanced_tooltip"] = "Usa o modelo local DINOv2 para encontrar fotos semelhantes.",
             ["sensitivity"] = "Sensibilidade", ["sensitivity_safer"] = "Mais segura", ["sensitivity_balanced"] = "Equilibrada", ["sensitivity_broader"] = "Mais abrangente",
             ["sensitivity_safer_description"] = "Mais rigorosa.", ["sensitivity_balanced_description"] = "Recomendada.", ["sensitivity_broader_description"] = "Mais achados.",
             ["convert_section_title"] = "Conversão de arquivos", ["convert_section_description"] = "Escolha um tipo de mídia e crie cópias convertidas preservando os originais.",
             ["conversion_type"] = "Tipo de conversão", ["convert_images"] = "Imagens", ["convert_videos"] = "Vídeos", ["image_format"] = "Formato da imagem", ["video_format"] = "Formato do vídeo", ["jpg_quality"] = "Qualidade da imagem", ["video_quality"] = "Qualidade do vídeo",
-            ["enhance_section_title"] = "Melhoria de imagens", ["enhance_section_description"] = "Execute o Real-ESRGAN localmente pelo core Python.",
+            ["enhance_section_title"] = "Melhoria de imagens", ["enhance_section_description"] = "Escolha quanto quer ampliar as imagens e indique se são fotos ou ilustrações.",
             ["upscale"] = "Ampliação", ["image_type"] = "Tipo de imagem", ["photo"] = "Foto", ["illustration"] = "Ilustração",
-            ["appearance_title"] = "Aparência e idioma", ["appearance_description"] = "Personalize o Similaris e escolha o idioma usado pelo core Python.",
+            ["appearance_title"] = "Aparência e idioma", ["appearance_description"] = "Escolha o tema e o idioma do Similaris.",
             ["appearance_tab"] = "Aparência", ["support_tab"] = "Apoie", ["licenses_tab"] = "Licenças",
             ["language"] = "Idioma", ["theme"] = "Tema", ["theme_system"] = "Sistema", ["theme_light"] = "Claro", ["theme_dark"] = "Escuro",
             ["support_title"] = "Apoie o desenvolvimento do Similaris", ["support_description"] = "O Similaris é gratuito e desenvolvido de forma independente. Contribuições ajudam a manter o projeto atualizado.",
             ["licenses_title"] = "Licenças", ["licenses_description"] = "Consulte as licenças incluídas com o Similaris e componentes de terceiros.", ["licenses_missing"] = "Os avisos de licença não foram encontrados.",
-            ["processing_log"] = "Log de processamento", ["log_placeholder"] = "A saída do core aparecerá aqui.", ["open_destination"] = "Abrir destino",
-            ["core_idle"] = "Core Python inativo", ["core_running"] = "Core Python em execução",
+            ["processing_log"] = "Detalhes da atividade", ["log_placeholder"] = "Os detalhes aparecem aqui quando você inicia uma tarefa.", ["open_destination"] = "Abrir destino",
             ["progress"] = "Progresso", ["progress_pending"] = "Calculando...", ["progress_error"] = "Erro", ["progress_canceled"] = "Cancelado",
-            ["waiting_to_start"] = "Aguardando início.", ["starting"] = "Iniciando o core Python...",
-            ["view_log"] = "Ver log de execução", ["step_processing"] = "Processando arquivos", ["step_analyzing"] = "Analisando arquivos",
-            ["step_comparing"] = "Comparando similaridade visual", ["step_converting"] = "Convertendo mídia", ["step_enhancing"] = "Aprimorando imagens",
-            ["step_validating"] = "Validando resultados", ["step_saving"] = "Salvando saídas", ["step_finished"] = "Finalizando operação", ["step_error"] = "Verificando erro",
-            ["status_ready"] = "Pronto", ["ready_message"] = "Selecione uma pasta de origem para começar.", ["source_selected"] = "Pasta de origem selecionada.", ["language_updated"] = "Idioma atualizado.",
-            ["source_required"] = "Origem obrigatória", ["source_required_message"] = "Escolha uma pasta de origem antes de iniciar.",
-            ["running"] = "Processando", ["running_message"] = "O core Python está processando seus arquivos.", ["completed"] = "Concluído", ["completed_message"] = "Finalizado em {0:mm\\:ss}.",
-            ["completed_errors"] = "Concluído com erros", ["exit_code_message"] = "O core Python encerrou com código {0}.", ["canceled"] = "Cancelado", ["canceled_message"] = "A operação foi cancelada.",
+            ["waiting_to_start"] = "Aguardando início.", ["starting"] = "Preparando seus arquivos...",
+            ["view_log"] = "Ver detalhes da atividade", ["step_processing"] = "Processando arquivos", ["step_analyzing"] = "Analisando arquivos",
+            ["step_comparing"] = "Comparando imagens", ["step_converting"] = "Convertendo arquivos", ["step_enhancing"] = "Aprimorando imagens",
+            ["step_validating"] = "Conferindo os resultados", ["step_saving"] = "Salvando os resultados", ["step_finished"] = "Finalizando operação", ["step_error"] = "Ocorreu um problema",
+            ["status_ready"] = "Pronto", ["ready_message"] = "Escolha uma pasta ou alguns arquivos para começar.", ["source_selected"] = "Pasta de origem selecionada.", ["language_updated"] = "Idioma atualizado.",
+            ["source_required"] = "Selecione os arquivos para continuar", ["source_required_message"] = "Escolha uma pasta ou alguns arquivos antes de iniciar.",
+            ["running"] = "Processando", ["running_message"] = "O Similaris está trabalhando com seus arquivos.", ["completed"] = "Concluído", ["completed_message"] = "Finalizado em {0:mm\\:ss}.",
+            ["completed_errors"] = "Concluído com erros", ["operation_error_message"] = "Abra os detalhes da atividade para ver o que aconteceu.", ["canceled"] = "Cancelado", ["canceled_message"] = "A operação foi cancelada.",
             ["could_not_start"] = "Não foi possível iniciar", ["destination_unavailable"] = "Destino indisponível", ["destination_unavailable_message"] = "Escolha uma pasta de destino existente primeiro.",
-            ["start_organize"] = "Organizar", ["start_convert"] = "Converter", ["start_enhance"] = "Aprimorar"
+            ["start_convert"] = "Converter", ["start_enhance"] = "Aprimorar"
         },
         ["es-ES"] = new()
         {
-            ["nav_organize"] = "Organizar", ["nav_convert"] = "Convertir", ["nav_enhance"] = "Mejorar", ["nav_settings"] = "Configuración",
-            ["pane_subtitle"] = "Herramientas multimedia con Python", ["brand_description"] = "Encuentre imágenes duplicadas, convierta medios y mejore imágenes localmente.",
-            ["compare"] = "Comparar fotos",
+            ["nav_convert"] = "Convertir", ["nav_enhance"] = "Mejorar", ["nav_settings"] = "Configurar",
+            ["brand_description"] = "Encuentre imágenes duplicadas, convierta medios y mejore imágenes localmente.",
+            ["compare"] = "Comparar",
             ["start_compress"] = "Comprimir",
             ["scan"] = "Analizar",
-            ["compress"] = "Comprimir imágenes",
-            ["compress_hint"] = "Optimiza JPEG y PNG sin pérdida de calidad.",
+            ["compress"] = "Comprimir",
+            ["compress_hint"] = "Reduce el tamaño de los archivos JPG y PNG sin perder calidad.",
             ["apply_review"] = "Enviar a la papelera",
             ["cancel_review"] = "Cerrar sin aplicar",
             ["undo_review"] = "Deshacer",
             ["review_done"] = "Revisión terminada",
             ["pending_review"] = "Fotos marcadas para la papelera: {0}",
-            ["compare_hint"] = "Elige la foto que deseas conservar. Al aplicar tus decisiones, las demás irán a la papelera.",
+            ["compare_hint"] = "Elige la foto que deseas conservar y aplica tus decisiones.",
+            ["compare_destination_placeholder"] = "Papelera",
+            ["compare_destination_description"] = "Elige una carpeta para las copias descartadas. Deja el campo vacío para enviarlas a la papelera.",
+            ["move_review"] = "Mover a la carpeta",
+            ["pending_move_review"] = "Fotos que se moverán: {0}. Destino: {1}",
+            ["moved_review"] = "Fotos movidas",
+            ["rename_action"] = "Renombrar",
+            ["apply_and_rename"] = "Aplicar y renombrar",
+            ["rename_after_review"] = "Las imágenes que conserves se renombrarán en el mismo lugar con nombres como {0} (1).jpg.",
+            ["renamed_review"] = "Imágenes renombradas: {0}",
             ["both"] = "Omitir par",
             ["finish"] = "Finalizar revisión",
             ["pair"] = "Par",
@@ -1036,42 +1117,41 @@ public sealed partial class MainWindow : Window
             ["empty"] = "No se encontraron fotos similares.",
             ["changed"] = "Archivo modificado desde el análisis",
             ["preview"] = "Vista previa no disponible",
-            ["organize_title"] = "Organizar imágenes", ["organize_description"] = "Encuentre duplicados visuales y estandarice nombres con el núcleo Python.",
-            ["convert_title"] = "Convertir archivos", ["convert_description"] = "Convierta imágenes y videos con el núcleo Python conservando los originales.",
-            ["enhance_title"] = "Mejorar imágenes", ["enhance_description"] = "Ejecute mejora local con Real-ESRGAN sin mover los originales.",
-            ["settings_title"] = "Configuración", ["settings_description"] = "Personalice Similaris, revise licencias y apoye el desarrollo.",
+            ["convert_description"] = "Crea copias de imágenes y vídeos en otro formato.",
+            ["enhance_description"] = "Amplía las imágenes y mejora su nitidez en tu equipo.",
+            ["settings_description"] = "Personalice Similaris, revise licencias y apoye el desarrollo.",
             ["cancel"] = "Cancelar", ["choose"] = "Elegir", ["choose_files"] = "Elegir archivos...", ["clear"] = "Limpiar", ["copy"] = "Copiar", ["view"] = "Ver", ["close"] = "Cerrar", ["donate"] = "Donar",
-            ["source"] = "Origen", ["source_description"] = "Elija la carpeta que procesará el núcleo Python.", ["source_files_description"] = "Elija archivos específicos que procesará el núcleo Python.",
+            ["source"] = "Origen", ["source_description"] = "Elige la carpeta donde están los archivos que quieres usar.", ["source_files_description"] = "Elige los archivos que quieres usar.",
             ["source_placeholder"] = "Ningún origen seleccionado", ["source_files_placeholder"] = "Ningún archivo seleccionado", ["source_mode_folder"] = "Carpeta", ["source_mode_files"] = "Archivos",
             ["source_files_selected"] = "{0} archivos seleccionados", ["source_files_selected_status"] = "Archivos de origen seleccionados.",
-            ["destination"] = "Destino", ["destination_description"] = "Déjelo vacío para usar el destino predeterminado de la operación.", ["destination_placeholder"] = "Destino predeterminado",
-            ["organize_section_title"] = "Organización de imágenes", ["organize_section_description"] = "Separe imágenes duplicadas y, opcionalmente, estandarice los nombres de archivo.",
-            ["rename_files"] = "Estandarizar nombres de archivo", ["rename_prefix"] = "Prefijo", ["rename_example"] = "Ejemplo: img (1).jpg",
-            ["ai_mode"] = "Similaris IA", ["ai_hint"] = "Similitud visual",
+            ["destination"] = "Destino", ["destination_description"] = "Elige dónde guardar los resultados o deja el campo vacío para usar la carpeta predeterminada.", ["destination_placeholder"] = "Destino predeterminado",
+            ["rename_files"] = "Estandarizar nombres de archivo", ["rename_prefix"] = "Prefijo",
+            ["ai_mode"] = "Similaris IA",
+            ["ai_advanced_hint"] = "Similitud visual avanzada",
+            ["ai_advanced_tooltip"] = "Usa el modelo local DINOv2 para encontrar fotos similares.",
             ["sensitivity"] = "Sensibilidad", ["sensitivity_safer"] = "Más segura", ["sensitivity_balanced"] = "Equilibrada", ["sensitivity_broader"] = "Más amplia",
             ["sensitivity_safer_description"] = "Más estricta.", ["sensitivity_balanced_description"] = "Recomendada.", ["sensitivity_broader_description"] = "Más hallazgos.",
             ["convert_section_title"] = "Conversión de archivos", ["convert_section_description"] = "Elija un tipo de medio y cree copias convertidas conservando los originales.",
             ["conversion_type"] = "Tipo de conversión", ["convert_images"] = "Imágenes", ["convert_videos"] = "Videos", ["image_format"] = "Formato de imagen", ["video_format"] = "Formato de video", ["jpg_quality"] = "Calidad de imagen", ["video_quality"] = "Calidad de video",
-            ["enhance_section_title"] = "Mejora de imágenes", ["enhance_section_description"] = "Ejecute Real-ESRGAN localmente mediante el núcleo Python.",
+            ["enhance_section_title"] = "Mejora de imágenes", ["enhance_section_description"] = "Elige cuánto quieres ampliar las imágenes e indica si son fotos o ilustraciones.",
             ["upscale"] = "Ampliación", ["image_type"] = "Tipo de imagen", ["photo"] = "Foto", ["illustration"] = "Ilustración",
-            ["appearance_title"] = "Apariencia e idioma", ["appearance_description"] = "Personalice Similaris y elija el idioma usado por el núcleo Python.",
+            ["appearance_title"] = "Apariencia e idioma", ["appearance_description"] = "Elige el tema y el idioma de Similaris.",
             ["appearance_tab"] = "Apariencia", ["support_tab"] = "Apoyar", ["licenses_tab"] = "Licencias",
             ["language"] = "Idioma", ["theme"] = "Tema", ["theme_system"] = "Sistema", ["theme_light"] = "Claro", ["theme_dark"] = "Oscuro",
             ["support_title"] = "Apoye el desarrollo de Similaris", ["support_description"] = "Similaris es gratuito y se desarrolla de forma independiente. Las contribuciones ayudan a mantener el proyecto actualizado.",
             ["licenses_title"] = "Licencias", ["licenses_description"] = "Revise las licencias incluidas con Similaris y componentes de terceros.", ["licenses_missing"] = "No se encontraron los avisos de licencia.",
-            ["processing_log"] = "Registro de procesamiento", ["log_placeholder"] = "La salida del núcleo aparecerá aquí.", ["open_destination"] = "Abrir destino",
-            ["core_idle"] = "Núcleo Python inactivo", ["core_running"] = "Núcleo Python en ejecución",
+            ["processing_log"] = "Detalles de la actividad", ["log_placeholder"] = "Los detalles aparecen aquí cuando inicias una tarea.", ["open_destination"] = "Abrir destino",
             ["progress"] = "Progreso", ["progress_pending"] = "Calculando...", ["progress_error"] = "Error", ["progress_canceled"] = "Cancelado",
-            ["waiting_to_start"] = "Esperando inicio.", ["starting"] = "Iniciando el núcleo Python...",
-            ["view_log"] = "Ver registro de ejecución", ["step_processing"] = "Procesando archivos", ["step_analyzing"] = "Analizando archivos",
-            ["step_comparing"] = "Comparando similitud visual", ["step_converting"] = "Convirtiendo medios", ["step_enhancing"] = "Mejorando imágenes",
-            ["step_validating"] = "Validando resultados", ["step_saving"] = "Guardando salidas", ["step_finished"] = "Finalizando operación", ["step_error"] = "Revisando error",
-            ["status_ready"] = "Listo", ["ready_message"] = "Seleccione una carpeta de origen para comenzar.", ["source_selected"] = "Carpeta de origen seleccionada.", ["language_updated"] = "Idioma actualizado.",
-            ["source_required"] = "Origen obligatorio", ["source_required_message"] = "Elija una carpeta de origen antes de iniciar.",
-            ["running"] = "Procesando", ["running_message"] = "El núcleo Python está procesando sus archivos.", ["completed"] = "Completado", ["completed_message"] = "Finalizado en {0:mm\\:ss}.",
-            ["completed_errors"] = "Completado con errores", ["exit_code_message"] = "El núcleo Python terminó con código {0}.", ["canceled"] = "Cancelado", ["canceled_message"] = "La operación fue cancelada.",
+            ["waiting_to_start"] = "Esperando inicio.", ["starting"] = "Preparando tus archivos...",
+            ["view_log"] = "Ver detalles de la actividad", ["step_processing"] = "Procesando archivos", ["step_analyzing"] = "Analizando archivos",
+            ["step_comparing"] = "Comparando imágenes", ["step_converting"] = "Convirtiendo archivos", ["step_enhancing"] = "Mejorando imágenes",
+            ["step_validating"] = "Comprobando los resultados", ["step_saving"] = "Guardando los resultados", ["step_finished"] = "Finalizando operación", ["step_error"] = "Ocurrió un problema",
+            ["status_ready"] = "Listo", ["ready_message"] = "Elige una carpeta o algunos archivos para empezar.", ["source_selected"] = "Carpeta de origen seleccionada.", ["language_updated"] = "Idioma actualizado.",
+            ["source_required"] = "Selecciona los archivos para continuar", ["source_required_message"] = "Elige una carpeta o algunos archivos antes de empezar.",
+            ["running"] = "Procesando", ["running_message"] = "Similaris está trabajando con tus archivos.", ["completed"] = "Completado", ["completed_message"] = "Finalizado en {0:mm\\:ss}.",
+            ["completed_errors"] = "Completado con errores", ["operation_error_message"] = "Abre los detalles de la actividad para ver qué ocurrió.", ["canceled"] = "Cancelado", ["canceled_message"] = "La operación fue cancelada.",
             ["could_not_start"] = "No se pudo iniciar", ["destination_unavailable"] = "Destino no disponible", ["destination_unavailable_message"] = "Elija primero una carpeta de destino existente.",
-            ["start_organize"] = "Organizar", ["start_convert"] = "Convertir", ["start_enhance"] = "Mejorar"
+            ["start_convert"] = "Convertir", ["start_enhance"] = "Mejorar"
         }
     };
 }

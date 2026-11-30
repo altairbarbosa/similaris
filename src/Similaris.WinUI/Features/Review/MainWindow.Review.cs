@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Similaris.WinUI.Models;
 using System.Runtime.InteropServices;
 
 namespace Similaris.WinUI;
@@ -10,14 +11,20 @@ namespace Similaris.WinUI;
 public sealed partial class MainWindow
 {
     private sealed record ReviewPhoto(string Path, string Hash, int Width, int Height, long Bytes);
+    private sealed record ReviewInventory(List<List<ReviewPhoto>> Groups, List<ReviewPhoto> Photos);
 
-    private async Task ReviewPhotosAsync(string manifest)
+    private async Task ReviewPhotosAsync(CoreOperationRequest request)
     {
-        var groups = JsonSerializer.Deserialize<List<List<ReviewPhoto>>>(await File.ReadAllTextAsync(manifest))
-            ?? throw new InvalidDataException();
+        var destination = request.OutputFolder;
+        var content = await File.ReadAllTextAsync(request.ReviewManifest!);
+        var inventory = request.RenamePrefix is null
+            ? new ReviewInventory(JsonSerializer.Deserialize<List<List<ReviewPhoto>>>(content) ?? throw new InvalidDataException(), [])
+            : JsonSerializer.Deserialize<ReviewInventory>(content) ?? throw new InvalidDataException();
+        var rename = inventory.Photos.Count > 0;
+        var groups = inventory.Groups;
         var pairs = groups.SelectMany(group => group.Skip(1).Select((next, index) =>
             (First: group[0], Next: next, StartsGroup: index == 0))).ToList();
-        if (pairs.Count == 0)
+        if (pairs.Count == 0 && !rename)
         {
             ShowStatus(T("completed"), T("empty"), InfoBarSeverity.Success);
             return;
@@ -28,11 +35,12 @@ public sealed partial class MainWindow
         {
             XamlRoot = RootGrid.XamlRoot,
             RequestedTheme = RootGrid.ActualTheme,
-            PrimaryButtonStyle = (Style)RootGrid.Resources["ReviewRecycleButtonStyle"],
             CloseButtonStyle = (Style)RootGrid.Resources["ReviewCloseButtonStyle"],
-            PrimaryButtonText = T("apply_review"),
+            PrimaryButtonText = T(destination is null ? "apply_review" : "move_review"),
             CloseButtonText = T("cancel_review")
         };
+        if (destination is null && !rename)
+            dialog.PrimaryButtonStyle = (Style)RootGrid.Resources["ReviewRecycleButtonStyle"];
         var panel = new StackPanel { Spacing = 12 };
         var hint = new TextBlock { TextWrapping = TextWrapping.Wrap };
         var cards = new Grid { ColumnSpacing = 8, MinHeight = 280 };
@@ -70,9 +78,18 @@ public sealed partial class MainWindow
 
                 var done = position == pairs.Count;
                 skip.Visibility = done ? Visibility.Collapsed : Visibility.Visible;
-                dialog.Title = done ? T("review_done") : $"{T("pair")} {position + 1} / {pairs.Count}";
-                hint.Text = done ? string.Format(T("pending_review"), history.Count(x => x.Discard != null))
-                                 : T("compare_hint");
+                var hasDiscard = history.Any(action => action.Discard is not null);
+                dialog.Title = done ? T(pairs.Count == 0 ? "empty" : "review_done") : $"{T("pair")} {position + 1} / {pairs.Count}";
+                hint.Text = done
+                    ? string.Format(T(destination is null ? "pending_review" : "pending_move_review"),
+                        history.Count(x => x.Discard != null), destination)
+                    : T("compare_hint");
+                if (rename && done)
+                {
+                    var renameHint = string.Format(T("rename_after_review"), request.RenamePrefix);
+                    hint.Text = hasDiscard ? hint.Text + Environment.NewLine + renameHint : renameHint;
+                    dialog.PrimaryButtonText = T(hasDiscard ? "apply_and_rename" : "rename_action");
+                }
                 if (!done)
                 {
                     var pair = pairs[position];
@@ -105,9 +122,12 @@ public sealed partial class MainWindow
             }
             finally
             {
+                undo.Visibility = pairs.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
                 undo.IsEnabled = position > 0;
                 skip.IsEnabled = true;
-                dialog.IsPrimaryButtonEnabled = history.Any(x => x.Discard != null);
+                dialog.IsPrimaryButtonEnabled = rename
+                    ? position == pairs.Count
+                    : history.Any(x => x.Discard != null);
             }
         }
 
@@ -125,31 +145,114 @@ public sealed partial class MainWindow
         var pendingDialog = dialog.ShowAsync();
         await firstPair;
         var result = await pendingDialog;
-        var recycled = 0;
+        if (result != ContentDialogResult.Primary)
+            return;
+
+        var applied = 0;
         var failed = 0;
-        if (result == ContentDialogResult.Primary)
+        foreach (var action in history)
         {
-            foreach (var action in history)
+            if (action.Keep is not {} keep || action.Discard is not {} discard) continue;
+            try
             {
-                if (action.Keep is not {} keep || action.Discard is not {} discard) continue;
-                try
-                {
-                    using var keptStream = File.OpenRead(keep.Path);
-                    await VerifyPhotoAsync(keep, keptStream);
-                    using (var stream = File.OpenRead(discard.Path))
-                        await VerifyPhotoAsync(discard, stream);
+                using var keptStream = File.OpenRead(keep.Path);
+                await VerifyPhotoAsync(keep, keptStream);
+                using (var stream = File.OpenRead(discard.Path))
+                    await VerifyPhotoAsync(discard, stream);
+                if (destination is null)
                     RecyclePhoto(discard.Path);
-                    recycled++;
-                }
-                catch (Exception error)
-                {
-                    failed++;
-                    AppendLog(error.Message, isError: true);
-                }
+                else
+                    MoveReviewedPhoto(discard.Path, destination);
+                applied++;
+            }
+            catch (Exception error)
+            {
+                failed++;
+                AppendLog(error.Message, isError: true);
             }
         }
-        ShowStatus(T(failed > 0 ? "completed_errors" : "completed"), $"{T("recycled")}: {recycled}",
+
+        var summary = $"{T(destination is null ? "recycled" : "moved_review")}: {applied}";
+        if (rename)
+        {
+            var discarded = history.Where(action => action.Discard is not null)
+                .Select(action => action.Discard!.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var (renamed, renameErrors) = await RenameReviewedPhotosAsync(request, inventory.Photos, discarded);
+            failed += renameErrors;
+            var renameSummary = string.Format(T("renamed_review"), renamed);
+            summary = history.Any(action => action.Discard is not null) ? summary + " · " + renameSummary : renameSummary;
+        }
+        ShowStatus(T(failed > 0 ? "completed_errors" : "completed"), summary,
                    failed > 0 ? InfoBarSeverity.Error : InfoBarSeverity.Success);
+    }
+
+    private async Task<(int Renamed, int Errors)> RenameReviewedPhotosAsync(
+        CoreOperationRequest request, List<ReviewPhoto> photos, HashSet<string> discarded)
+    {
+        var files = new List<string>();
+        var errors = 0;
+        foreach (var photo in photos.Where(photo => !discarded.Contains(photo.Path)))
+        {
+            try
+            {
+                using var stream = File.OpenRead(photo.Path);
+                await VerifyPhotoAsync(photo, stream);
+                files.Add(photo.Path);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                errors++;
+                AppendLog(error.Message, isError: true);
+            }
+        }
+        if (files.Count == 0)
+            return (0, errors);
+
+        var fileList = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(fileList, JsonSerializer.Serialize(files));
+            var rename = request with
+            {
+                Operation = CoreOperation.Rename, SourceFiles = [], OutputFolder = null,
+                ReviewManifest = null, RenameFileList = fileList
+            };
+            var progress = new Progress<CoreProgressEvent>(entry => AppendLog(entry.Message, entry.IsError));
+            if (await coreRunner.RunAsync(rename, progress, CancellationToken.None) != 0)
+                return (0, errors + 1);
+            if (request.SourceFiles.Count > 0 && selectedSourceFiles.SequenceEqual(request.SourceFiles))
+            {
+                selectedSourceFiles.Clear();
+                SourcePathBox.Text = string.Empty;
+            }
+            return (files.Count, errors);
+        }
+        finally
+        {
+            File.Delete(fileList);
+        }
+    }
+
+    private static void MoveReviewedPhoto(string path, string folder)
+    {
+        var targetFolder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        if (string.Equals(Path.GetDirectoryName(Path.GetFullPath(path)), targetFolder, StringComparison.OrdinalIgnoreCase))
+            throw new IOException($"The photo is already in the destination folder: {path}");
+
+        var name = Path.GetFileNameWithoutExtension(path);
+        var extension = Path.GetExtension(path);
+        for (int index = 1; ; index++)
+        {
+            var target = Path.Combine(targetFolder, index == 1 ? name + extension : $"{name} ({index}){extension}");
+            try
+            {
+                File.Move(path, target, overwrite: false);
+                return;
+            }
+            catch (IOException) when (File.Exists(target))
+            {
+            }
+        }
     }
 
     // FOFX_RECYCLEONDELETE asks the Windows Shell for a recycle operation.

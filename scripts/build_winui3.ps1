@@ -10,7 +10,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$projectRoot = $PSScriptRoot
+$projectRoot = Split-Path -Parent $PSScriptRoot
 $winuiProject = Join-Path $projectRoot 'src\Similaris.WinUI\Similaris.WinUI.csproj'
 
 if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
@@ -26,7 +26,7 @@ if (-not $SkipPythonCore) {
     $previousCi = $env:CI
     $env:CI = 'true'
     try {
-        & (Join-Path $projectRoot 'build_python_core.bat')
+        & (Join-Path $PSScriptRoot 'build_python_core.bat')
         if ($LASTEXITCODE -ne 0) {
             throw "build_python_core.bat failed with exit code $LASTEXITCODE."
         }
@@ -35,6 +35,8 @@ if (-not $SkipPythonCore) {
         $env:CI = $previousCi
     }
 }
+
+& (Join-Path $PSScriptRoot 'stage_ai_runtime.ps1')
 
 if ($Package) {
     & dotnet restore $winuiProject

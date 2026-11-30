@@ -60,30 +60,43 @@
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
                 <Setter Property="TextWrapping" Value="Wrap" />
             </Style>
+            <Style x:Key="AiModelIconBadge" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource ControlFillColorDefaultBrush}" />
+                <Setter Property="Width" Value="36" />
+                <Setter Property="Height" Value="36" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+            <Style x:Key="EditorIconButton" TargetType="Button">
+                <Setter Property="Width" Value="38" />
+                <Setter Property="Height" Value="38" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="Background" Value="{ThemeResource SubtleFillColorTransparentBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource SubtleFillColorTransparentBrush}" />
+            </Style>
+            <Style x:Key="EditorIconToggle" TargetType="ToggleButton">
+                <Setter Property="Width" Value="38" />
+                <Setter Property="Height" Value="38" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="Background" Value="{ThemeResource SubtleFillColorTransparentBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource SubtleFillColorTransparentBrush}" />
+            </Style>
         </Grid.Resources>
 
         <NavigationView
             x:Name="RootNavigation"
             CompactPaneLength="60"
             IsBackButtonVisible="Collapsed"
+            IsPaneOpen="False"
             IsSettingsVisible="False"
             OpenPaneLength="300"
+            PaneDisplayMode="LeftCompact"
             SelectionChanged="RootNavigation_SelectionChanged">
-
-            <NavigationView.PaneHeader>
-                <StackPanel Orientation="Horizontal" Spacing="12" Margin="18,8,0,18">
-                    <Image Source="Assets/similaris-icon.png" Width="30" Height="30" Stretch="Uniform" />
-                    <TextBlock Text="Similaris" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
-                </StackPanel>
-            </NavigationView.PaneHeader>
 
             <NavigationView.MenuItems>
                 <NavigationViewItem x:Name="CompareNavItem" Icon="Pictures" Tag="compare" IsSelected="True" />
-                <NavigationViewItem x:Name="OrganizeNavItem" Content="Organize" Tag="organize">
-                    <NavigationViewItem.Icon>
-                        <SymbolIcon Symbol="Folder" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
                 <NavigationViewItem x:Name="CompressNavItem" Tag="compress">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE799;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
@@ -97,10 +110,11 @@
                         <SymbolIcon Symbol="Repair" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem x:Name="EditNavItem" Icon="Edit" Tag="edit" />
             </NavigationView.MenuItems>
 
             <NavigationView.FooterMenuItems>
-                <NavigationViewItem x:Name="SettingsNavItem" Content="Settings" Tag="settings">
+                <NavigationViewItem x:Name="SettingsNavItem" Content="Configure" Tag="settings">
                     <NavigationViewItem.Icon>
                         <SymbolIcon Symbol="Setting" />
                     </NavigationViewItem.Icon>
@@ -128,12 +142,16 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <StackPanel x:Name="HeaderText">
-                            <TextBlock TextWrapping="Wrap" x:Name="PageTitleText" Text="Organize images" FontSize="28" FontWeight="SemiBold" />
-                            <TextBlock x:Name="PageDescriptionText" Text="Find visual duplicates and standardize file names with the Python core." Style="{StaticResource MutedText}" />
+                            <TextBlock TextWrapping="Wrap" x:Name="PageTitleText" Text="Compare" FontSize="28" FontWeight="SemiBold" />
+                            <TextBlock x:Name="PageDescriptionText" Text="Click the photo to keep. Apply your choices to recycle the others." Style="{StaticResource MutedText}" />
                         </StackPanel>
                         <StackPanel x:Name="ActionButtonsPanel" Grid.Column="1" Orientation="Horizontal" Spacing="8">
                             <Button x:Name="CancelButton" Content="Cancel" Click="CancelButton_Click" IsEnabled="False" />
                             <Button x:Name="StartButton" Content="Start" Click="StartButton_Click" Style="{ThemeResource AccentButtonStyle}" />
+                        </StackPanel>
+                        <StackPanel x:Name="EditorFileButtons" Grid.Column="1" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
+                            <Button x:Name="EditorOpen" Click="EditorOpen_Click" />
+                            <Button x:Name="EditorSave" Click="EditorSave_Click" Style="{ThemeResource AccentButtonStyle}" />
                         </StackPanel>
                     </Grid>
                 </Border>
@@ -164,7 +182,7 @@
                                 <StackPanel Spacing="16">
                                     <StackPanel>
                                         <TextBlock x:Name="SourceTitleText" Text="Source" Style="{StaticResource SectionTitle}" />
-                                        <TextBlock x:Name="SourceDescriptionText" Text="Choose the folder the Python core will process." Style="{StaticResource MutedText}" />
+                                        <TextBlock x:Name="SourceDescriptionText" Text="Choose the folder with the files you want to use." Style="{StaticResource MutedText}" />
                                     </StackPanel>
                                     <StackPanel Spacing="14">
                                         <StackPanel Orientation="Horizontal" Spacing="10">
@@ -187,7 +205,7 @@
                                 <StackPanel Spacing="16">
                                     <StackPanel>
                                         <TextBlock x:Name="DestinationTitleText" Text="Destination" Style="{StaticResource SectionTitle}" />
-                                        <TextBlock x:Name="DestinationDescriptionText" Text="Leave empty to use the operation's default output folder." Style="{StaticResource MutedText}" />
+                                        <TextBlock x:Name="DestinationDescriptionText" Text="Choose where to save the results, or leave this blank to use the default folder." Style="{StaticResource MutedText}" />
                                     </StackPanel>
                                     <Grid ColumnSpacing="8">
                                         <Grid.ColumnDefinitions>
@@ -202,81 +220,63 @@
                                 </StackPanel>
                             </Border>
 
-                            <Border x:Name="OrganizePage" Grid.Row="2" Style="{StaticResource SectionCard}">
-                                <StackPanel Spacing="18">
-                                    <StackPanel>
-                                        <TextBlock x:Name="OrganizeSectionTitleText" Text="Image organization" Style="{StaticResource SectionTitle}" />
-                                        <TextBlock x:Name="OrganizeSectionDescriptionText" Text="Separate duplicates and optionally standardize file names." Style="{StaticResource MutedText}" />
+                            <StackPanel x:Name="ComparePage" Grid.Row="2" Spacing="16">
+                                <Border Style="{StaticResource SectionCard}">
+                                    <StackPanel Spacing="16">
+                                        <TextBlock x:Name="CompareSectionTitleText" Text="Sensitivity" Style="{StaticResource SectionTitle}" />
+                                    <Grid x:Name="SensitivityOptions" SizeChanged="SensitivityOptions_SizeChanged">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition x:Name="SensitivityAiColumn" Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <RadioButton x:Name="SensitivitySaferItem" Grid.Column="0" GroupName="Sensitivity" HorizontalAlignment="Stretch" Tag="conservative">
+                                            <StackPanel Spacing="2">
+                                                <TextBlock x:Name="SensitivitySaferText" Text="Safer" />
+                                                <TextBlock x:Name="SensitivitySaferDescriptionText" Text="Fewer false matches." FontSize="11" Style="{StaticResource MutedText}" />
+                                            </StackPanel>
+                                        </RadioButton>
+                                        <RadioButton x:Name="SensitivityBalancedItem" Grid.Column="1" GroupName="Sensitivity" HorizontalAlignment="Stretch" IsChecked="True" Tag="balanced">
+                                            <StackPanel Spacing="2">
+                                                <TextBlock x:Name="SensitivityBalancedText" Text="Balanced" />
+                                                <TextBlock x:Name="SensitivityBalancedDescriptionText" Text="Recommended." FontSize="11" Style="{StaticResource MutedText}" />
+                                            </StackPanel>
+                                        </RadioButton>
+                                        <RadioButton x:Name="SensitivityBroaderItem" Grid.Column="2" GroupName="Sensitivity" HorizontalAlignment="Stretch" Tag="sensitive">
+                                            <StackPanel Spacing="2">
+                                                <TextBlock x:Name="SensitivityBroaderText" Text="Broader" />
+                                                <TextBlock x:Name="SensitivityBroaderDescriptionText" Text="Finds more." FontSize="11" Style="{StaticResource MutedText}" />
+                                            </StackPanel>
+                                        </RadioButton>
+                                        <Grid x:Name="SensitivityAiArea" Grid.Column="3" Background="Transparent">
+                                            <RadioButton x:Name="SensitivityAiItem" GroupName="Sensitivity" HorizontalAlignment="Stretch" Tag="ai" IsEnabled="False">
+                                                <StackPanel Spacing="2">
+                                                    <TextBlock x:Name="SensitivityAiText" />
+                                                    <TextBlock x:Name="SensitivityAiHint" FontSize="11" Style="{StaticResource MutedText}" />
+                                                </StackPanel>
+                                            </RadioButton>
+                                        </Grid>
+                                    </Grid>
                                     </StackPanel>
-                                    <Grid ColumnSpacing="24" RowSpacing="18">
+                                </Border>
+                                <Border Style="{StaticResource SectionCard}">
+                                    <Grid SizeChanged="RenameLayout_SizeChanged">
                                         <Grid.RowDefinitions>
                                             <RowDefinition Height="Auto" />
                                             <RowDefinition Height="Auto" />
                                         </Grid.RowDefinitions>
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" MinWidth="0" />
-                                            <ColumnDefinition Width="*" MinWidth="0" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.ColumnSpan="2" Spacing="8">
-                                            <TextBlock x:Name="SensitivityLabelText" Text="Sensitivity" />
-                                            <Grid x:Name="SensitivityOptions" SizeChanged="SensitivityOptions_SizeChanged">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition x:Name="SensitivityAiColumn" Width="*" />
-                                                </Grid.ColumnDefinitions>
-                                                <RadioButton x:Name="SensitivitySaferItem" Grid.Column="0" GroupName="Sensitivity" HorizontalAlignment="Stretch" Tag="conservative">
-                                                    <StackPanel Spacing="2">
-                                                        <TextBlock x:Name="SensitivitySaferText" Text="Safer" />
-                                                        <TextBlock x:Name="SensitivitySaferDescriptionText" Text="Fewer false matches." FontSize="11" Style="{StaticResource MutedText}" />
-                                                    </StackPanel>
-                                                </RadioButton>
-                                                <RadioButton x:Name="SensitivityBalancedItem" Grid.Column="1" GroupName="Sensitivity" HorizontalAlignment="Stretch" IsChecked="True" Tag="balanced">
-                                                    <StackPanel Spacing="2">
-                                                        <TextBlock x:Name="SensitivityBalancedText" Text="Balanced" />
-                                                        <TextBlock x:Name="SensitivityBalancedDescriptionText" Text="Recommended." FontSize="11" Style="{StaticResource MutedText}" />
-                                                    </StackPanel>
-                                                </RadioButton>
-                                                <RadioButton x:Name="SensitivityBroaderItem" Grid.Column="2" GroupName="Sensitivity" HorizontalAlignment="Stretch" Tag="sensitive">
-                                                    <StackPanel Spacing="2">
-                                                        <TextBlock x:Name="SensitivityBroaderText" Text="Broader" />
-                                                        <TextBlock x:Name="SensitivityBroaderDescriptionText" Text="Finds more." FontSize="11" Style="{StaticResource MutedText}" />
-                                                    </StackPanel>
-                                                </RadioButton>
-                                                <RadioButton x:Name="SensitivityAiItem" Grid.Column="3" GroupName="Sensitivity" HorizontalAlignment="Stretch" Tag="ai">
-                                                    <StackPanel Spacing="2">
-                                                        <TextBlock x:Name="SensitivityAiText" />
-                                                        <TextBlock x:Name="SensitivityAiHint" FontSize="11" Style="{StaticResource MutedText}" />
-                                                    </StackPanel>
-                                                </RadioButton>
-                                            </Grid>
-                                        </StackPanel>
-                                        <CheckBox
-                                            x:Name="RenameFilesCheck"
-                                            Grid.Row="1"
-                                            Content="Rename files as img (N)"
-                                            HorizontalAlignment="Left"
-                                            Checked="RenameFilesCheck_Changed"
-                                            Unchecked="RenameFilesCheck_Changed" />
-                                        <StackPanel
-                                            x:Name="RenamePrefixPanel"
-                                            Grid.Row="1"
-                                            Grid.Column="1"
-                                            Spacing="6"
-                                            HorizontalAlignment="Stretch"
-                                            Visibility="Collapsed">
-                                            <TextBox
-                                                x:Name="RenamePrefixBox"
-                                                Header="Rename prefix"
-                                                Text="img"
-                                                MinWidth="180"
-                                                HorizontalAlignment="Stretch" />
-                                            <TextBlock x:Name="RenameExampleText" Text="Example: img (1).jpg" Style="{StaticResource MutedText}" />
-                                        </StackPanel>
+                                        <CheckBox x:Name="EnableRenameCheck" Grid.ColumnSpan="2" VerticalAlignment="Top"
+                                                  Checked="EnableRenameCheck_Changed" Unchecked="EnableRenameCheck_Changed" />
+                                        <TextBox x:Name="RenamePrefixBox" Grid.Row="1" Grid.ColumnSpan="2"
+                                                 PlaceholderText="img" MinWidth="140" HorizontalAlignment="Left" Visibility="Collapsed" />
                                     </Grid>
-                                </StackPanel>
-                            </Border>
+                                </Border>
+                            </StackPanel>
 
                             <Border x:Name="ConvertPage" Grid.Row="2" Style="{StaticResource SectionCard}" Visibility="Collapsed">
                                 <StackPanel Spacing="18">
@@ -340,7 +340,7 @@
                                 <StackPanel Spacing="18">
                                     <StackPanel>
                                         <TextBlock x:Name="EnhanceSectionTitleText" Text="Image enhancement" Style="{StaticResource SectionTitle}" />
-                                        <TextBlock x:Name="EnhanceSectionDescriptionText" Text="Run Real-ESRGAN locally through the Python core." Style="{StaticResource MutedText}" />
+                                        <TextBlock x:Name="EnhanceSectionDescriptionText" Text="Choose how much to enlarge your images and whether they are photos or illustrations." Style="{StaticResource MutedText}" />
                                     </StackPanel>
                                     <Grid ColumnSpacing="24">
                                         <Grid.ColumnDefinitions>
@@ -368,7 +368,7 @@
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <Image Source="Assets/similaris-icon.png" Width="96" Height="96" Stretch="Uniform" />
+                                    <Image Source="{ThemeResource SimilarisSettingsLogo}" Width="96" Height="96" Stretch="Uniform" />
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                         <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                             <TextBlock Text="Similaris" FontSize="30" FontWeight="SemiBold" VerticalAlignment="Bottom" />
@@ -382,6 +382,7 @@
                             <StackPanel Spacing="12">
                                 <SelectorBar x:Name="SettingsSelector" SelectionChanged="SettingsSelector_SelectionChanged">
                                     <SelectorBarItem x:Name="AppearanceSelectorItem" Text="Appearance" IsSelected="True" />
+                                    <SelectorBarItem x:Name="AiSelectorItem" Text="Similaris IA" />
                                     <SelectorBarItem x:Name="SupportSelectorItem" Text="Support" />
                                     <SelectorBarItem x:Name="LicensesSelectorItem" Text="Licenses" />
                                 </SelectorBar>
@@ -391,7 +392,7 @@
                                         <StackPanel Spacing="18">
                                             <StackPanel>
                                                 <TextBlock x:Name="AppearanceTitleText" Text="Appearance and language" Style="{StaticResource SectionTitle}" />
-                                                <TextBlock x:Name="AppearanceDescriptionText" Text="Personalize Similaris and choose the language used by the Python core." Style="{StaticResource MutedText}" />
+                                                <TextBlock x:Name="AppearanceDescriptionText" Text="Choose a theme and language for Similaris." Style="{StaticResource MutedText}" />
                                             </StackPanel>
                                             <Grid ColumnSpacing="24">
                                                 <Grid.ColumnDefinitions>
@@ -409,6 +410,23 @@
                                                     <ComboBoxItem x:Name="ThemeDarkItem" Content="Dark" Tag="dark" />
                                                 </ComboBox>
                                             </Grid>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border x:Name="AiSettingsPanel" Style="{StaticResource SectionCard}" Margin="0" Visibility="Collapsed">
+                                        <StackPanel Spacing="12">
+                                            <TextBlock Text="Similaris IA" Style="{StaticResource SectionTitle}" />
+                                            <TextBlock x:Name="AiSettingsDescription" Style="{StaticResource MutedText}" />
+                                            <TextBlock x:Name="AiSettingsStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                                            <ProgressBar x:Name="AiDownloadProgress" Maximum="100" Visibility="Collapsed" />
+                                            <Button x:Name="AiSettingsAction" Click="AiSettingsAction_Click" />
+                                            <StackPanel x:Name="AiModelDetails" Spacing="8" Visibility="Collapsed">
+                                                <TextBlock x:Name="AiModelsTitle" FontWeight="SemiBold" Margin="0,4,0,0" />
+                                                <Expander x:Name="AiDinoCard" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" />
+                                                <Expander x:Name="AiLamaCard" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" />
+                                                <Expander x:Name="AiStableDiffusionCard" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" />
+                                                <Expander x:Name="AiRealEsrganCard" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" />
+                                            </StackPanel>
                                         </StackPanel>
                                     </Border>
 
@@ -448,7 +466,7 @@
                                         </Border>
                                         <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
                                             <TextBlock x:Name="StatusTitleText" Text="Ready" FontWeight="SemiBold" />
-                                            <TextBlock x:Name="StatusMessageText" Text="Select a source folder to begin." Style="{StaticResource MutedText}" MaxLines="2" />
+                                            <TextBlock x:Name="StatusMessageText" Text="Choose a folder or files to get started." Style="{StaticResource MutedText}" MaxLines="2" />
                                         </StackPanel>
                                     </Grid>
                                     <Grid>
@@ -480,12 +498,166 @@
                                         FontSize="12"
                                         IsReadOnly="True"
                                         TextWrapping="Wrap"
-                                        PlaceholderText="Core output will appear here." />
+                                        PlaceholderText="Activity details appear here after you start." />
                                 </StackPanel>
                             </Border>
                         </Grid>
                     </Grid>
                 </ScrollViewer>
+
+                <Grid x:Name="ImageEditorPage" Grid.Row="1" Visibility="Collapsed" Margin="16" ColumnSpacing="10"
+                      SizeChanged="EditorWorkspace_SizeChanged">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <Grid Grid.Column="0" RowSpacing="8">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <ScrollViewer x:Name="EditorToolbar" HorizontalAlignment="Center" HorizontalScrollMode="Enabled"
+                                      HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled"
+                                      VerticalScrollBarVisibility="Disabled" Visibility="Collapsed">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <StackPanel x:Name="EditorImageActions" Orientation="Horizontal" Spacing="4" Visibility="Collapsed">
+                                    <Button x:Name="EditorUndo" Style="{StaticResource EditorIconButton}" Click="EditorUndo_Click"><FontIcon Glyph="&#xE7A7;" FontSize="17" /></Button>
+                                    <Button x:Name="EditorRestore" Style="{StaticResource EditorIconButton}" Click="EditorRestore_Click"><FontIcon Glyph="&#xE72C;" FontSize="17" /></Button>
+                                    <Button x:Name="EditorCompareOriginal" Style="{StaticResource EditorIconButton}" Click="EditorCompareOriginal_Click"><FontIcon Glyph="&#xE890;" FontSize="17" /></Button>
+                                    <Border Width="1" Margin="4,8" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                                    <Button x:Name="EditorZoomIn" Style="{StaticResource EditorIconButton}" Click="EditorZoom_Click" Tag="in"><FontIcon Glyph="&#xE8A3;" FontSize="17" /></Button>
+                                    <Button x:Name="EditorZoomOut" Style="{StaticResource EditorIconButton}" Click="EditorZoom_Click" Tag="out"><FontIcon Glyph="&#xE71F;" FontSize="17" /></Button>
+                                    <Button x:Name="EditorFit" Style="{StaticResource EditorIconButton}" Click="EditorZoom_Click" Tag="fit"><FontIcon Glyph="&#xE9A6;" FontSize="17" /></Button>
+                                </StackPanel>
+                                <Button x:Name="EditorCancel" Style="{StaticResource EditorIconButton}" Click="EditorCancel_Click" Visibility="Collapsed"><FontIcon Glyph="&#xE711;" FontSize="17" /></Button>
+                            </StackPanel>
+                        </ScrollViewer>
+                        <TextBlock x:Name="EditorStatus" Grid.Row="1" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                        <ProgressBar x:Name="EditorProgress" Grid.Row="2" Visibility="Collapsed" />
+                        <Grid x:Name="EditorPreview" Grid.Row="3" Visibility="Collapsed"
+                              Background="{ThemeResource LayerFillColorDefaultBrush}" CornerRadius="6"
+                              SizeChanged="EditorPreview_SizeChanged">
+                            <ScrollViewer x:Name="EditorZoom" ZoomMode="Enabled" MinZoomFactor="1" MaxZoomFactor="8"
+                                          HorizontalScrollMode="Enabled" VerticalScrollMode="Enabled"
+                                          HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"
+                                          BringIntoViewOnFocusChange="False" ViewChanged="EditorZoom_ViewChanged">
+                                <Grid x:Name="EditorStage" Background="Transparent"
+                                      PointerWheelChanged="EditorStage_PointerWheelChanged"
+                                      PointerPressed="EditorStage_PointerPressed" PointerMoved="EditorStage_PointerMoved"
+                                      PointerReleased="EditorStage_PointerReleased" PointerCaptureLost="EditorStage_PointerCaptureLost">
+                                    <Grid x:Name="EditorSurface" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <Image x:Name="EditorImage" Stretch="Fill" IsHitTestVisible="False" />
+                                        <Canvas x:Name="EditorOverlay" Background="Transparent" PointerPressed="EditorOverlay_PointerPressed"
+                                                PointerMoved="EditorOverlay_PointerMoved" PointerReleased="EditorOverlay_PointerReleased"
+                                                PointerCaptureLost="EditorOverlay_PointerCaptureLost" />
+                                    </Grid>
+                                </Grid>
+                            </ScrollViewer>
+                        </Grid>
+                    </Grid>
+
+                    <Border x:Name="EditorOptions" Grid.Column="1" Background="{ThemeResource SolidBackgroundFillColorSecondaryBrush}"
+                            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="6"
+                            Width="290" Visibility="Collapsed">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" ZoomMode="Disabled">
+                            <StackPanel Padding="12" Spacing="10">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="EditorOptionsTitle" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <Button x:Name="EditorCloseOptions" Grid.Column="1" Style="{StaticResource EditorIconButton}" Click="EditorCloseOptions_Click">
+                                        <FontIcon Glyph="&#xE711;" FontSize="16" />
+                                    </Button>
+                                </Grid>
+                                <StackPanel x:Name="EditorColorsPanel" Spacing="8">
+                                    <StackPanel Spacing="6">
+                                        <Slider x:Name="EditorBrightness" Minimum="-100" Maximum="100" />
+                                        <Slider x:Name="EditorContrast" Minimum="-100" Maximum="100" />
+                                        <Slider x:Name="EditorSaturation" Minimum="-100" Maximum="100" />
+                                        <Slider x:Name="EditorTemperature" Minimum="-100" Maximum="100" />
+                                        <Slider x:Name="EditorSharpness" Minimum="-100" Maximum="100" />
+                                    </StackPanel>
+                                    <Button x:Name="EditorApplyColors" Tag="adjust" Click="EditorApply_Click" Style="{StaticResource EditorIconButton}"><FontIcon Glyph="&#xE73E;" FontSize="16" /></Button>
+                                </StackPanel>
+
+                                <StackPanel x:Name="EditorCropPanel" Visibility="Collapsed" Spacing="8">
+                                    <TextBlock x:Name="EditorCropHint" TextWrapping="Wrap" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button x:Name="EditorApplyCrop" Tag="crop" Click="EditorApply_Click" Style="{StaticResource EditorIconButton}"><FontIcon Glyph="&#xE7A8;" FontSize="16" /></Button>
+                                        <Button x:Name="EditorRotate" Tag="rotate" Click="EditorApply_Click" Style="{StaticResource EditorIconButton}"><FontIcon Glyph="&#xE7AD;" FontSize="16" /></Button>
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <StackPanel x:Name="EditorRemovePanel" Visibility="Collapsed" Spacing="8">
+                                    <TextBlock x:Name="EditorRemoveHint" TextWrapping="Wrap" />
+                                    <Slider x:Name="EditorBrushSize" Minimum="1" Maximum="20" Value="5" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button x:Name="EditorClearMask" Click="EditorClearMask_Click" Style="{StaticResource EditorIconButton}"><FontIcon Glyph="&#xE894;" FontSize="16" /></Button>
+                                        <Button x:Name="EditorRemoveQuick" Tag="remove" Click="EditorApply_Click" Style="{StaticResource EditorIconButton}"><FontIcon Glyph="&#xE75C;" FontSize="16" /></Button>
+                                        <Border x:Name="EditorRemoveAiArea" Background="Transparent">
+                                            <Button x:Name="EditorRemoveAi" Tag="remove_ai" Click="EditorApply_Click" Style="{StaticResource EditorIconButton}"><FontIcon Glyph="&#xE8B9;" FontSize="16" /></Button>
+                                        </Border>
+                                        <Border x:Name="EditorGenerateArea" Background="Transparent">
+                                            <Button x:Name="EditorGenerate" Tag="generate" Click="EditorApply_Click" Style="{StaticResource EditorIconButton}"><FontIcon Glyph="&#xE734;" FontSize="16" /></Button>
+                                        </Border>
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <StackPanel x:Name="EditorExpandPanel" Visibility="Collapsed" Spacing="8">
+                                    <TextBlock x:Name="EditorExpandHint" TextWrapping="Wrap" />
+                                    <ComboBox x:Name="EditorDirection" SelectedIndex="0">
+                                        <ComboBoxItem x:Name="EditorAllSides" Tag="all" />
+                                        <ComboBoxItem x:Name="EditorLeftSide" Tag="left" />
+                                        <ComboBoxItem x:Name="EditorRightSide" Tag="right" />
+                                        <ComboBoxItem x:Name="EditorTopSide" Tag="top" />
+                                        <ComboBoxItem x:Name="EditorBottomSide" Tag="bottom" />
+                                    </ComboBox>
+                                    <Slider x:Name="EditorExpansion" Minimum="5" Maximum="50" Value="20" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button x:Name="EditorExpandQuick" Tag="expand" Click="EditorApply_Click" Style="{StaticResource EditorIconButton}"><FontIcon Glyph="&#xE740;" FontSize="16" /></Button>
+                                        <Border x:Name="EditorOutpaintArea" Background="Transparent">
+                                            <Button x:Name="EditorOutpaint" Tag="outpaint" Click="EditorApply_Click" Style="{StaticResource EditorIconButton}"><FontIcon Glyph="&#xE734;" FontSize="16" /></Button>
+                                        </Border>
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <StackPanel x:Name="EditorGenerationPanel" Visibility="Collapsed" Spacing="8">
+                                    <TextBlock x:Name="EditorGenerationHint" TextWrapping="Wrap" />
+                                    <Border x:Name="EditorOptionsArea" Background="Transparent">
+                                        <StackPanel Spacing="8">
+                                            <TextBox x:Name="EditorPrompt" MaxLength="500" IsEnabled="False" />
+                                            <Expander x:Name="EditorAdvanced" IsEnabled="False">
+                                                <Expander.Header><FontIcon Glyph="&#xE713;" FontSize="16" /></Expander.Header>
+                                                <StackPanel Spacing="6">
+                                                    <NumberBox x:Name="EditorSteps" Minimum="4" Maximum="40" Value="16" SpinButtonPlacementMode="Compact" />
+                                                    <NumberBox x:Name="EditorGuidance" Minimum="1" Maximum="15" Value="7" SpinButtonPlacementMode="Compact" />
+                                                    <NumberBox x:Name="EditorSeed" Minimum="-1" Maximum="2147483647" Value="-1" SpinButtonPlacementMode="Compact" />
+                                                </StackPanel>
+                                            </Expander>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Border>
+
+                    <Border Grid.Column="2" VerticalAlignment="Center" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="1"
+                            CornerRadius="8" Padding="5">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" ZoomMode="Disabled">
+                            <StackPanel Spacing="4">
+                                <ToggleButton x:Name="EditorPanTab" Style="{StaticResource EditorIconToggle}" Tag="pan" Checked="EditorTool_Changed" Unchecked="EditorTool_Changed"><FontIcon Glyph="&#xECE7;" FontSize="17" /></ToggleButton>
+                                <ToggleButton x:Name="EditorColorsTab" Style="{StaticResource EditorIconToggle}" Tag="colors" Checked="EditorTool_Changed" Unchecked="EditorTool_Changed"><FontIcon Glyph="&#xE790;" FontSize="17" /></ToggleButton>
+                                <ToggleButton x:Name="EditorCropTab" Style="{StaticResource EditorIconToggle}" Tag="crop" Checked="EditorTool_Changed" Unchecked="EditorTool_Changed"><FontIcon Glyph="&#xE7A8;" FontSize="17" /></ToggleButton>
+                                <ToggleButton x:Name="EditorRemoveTab" Style="{StaticResource EditorIconToggle}" Tag="remove" Checked="EditorTool_Changed" Unchecked="EditorTool_Changed"><FontIcon Glyph="&#xE75C;" FontSize="17" /></ToggleButton>
+                                <ToggleButton x:Name="EditorExpandTab" Style="{StaticResource EditorIconToggle}" Tag="expand" Checked="EditorTool_Changed" Unchecked="EditorTool_Changed"><FontIcon Glyph="&#xE740;" FontSize="17" /></ToggleButton>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Border>
+                </Grid>
             </Grid>
         </NavigationView>
     </Grid>

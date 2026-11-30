@@ -3,19 +3,29 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Similaris.WinUI.Models;
 
-namespace Similaris.WinUI.Services;
+namespace Similaris.WinUI.Infrastructure.Python;
 
 public sealed class PythonCoreRunner
 {
     private static readonly Regex PercentagePattern = new(@"(?:\(|\b)(\d+(?:[\.,]\d+)?)%(?:\)|\b)", RegexOptions.Compiled);
     private static readonly Regex CountPattern = new(@"(\d+)/(\d+)\s+(?:processadas|processed|procesadas)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    public async Task<int> RunAsync(
+    public Task<int> RunAsync(
         CoreOperationRequest request,
+        IProgress<CoreProgressEvent> progress,
+        CancellationToken cancellationToken) =>
+        RunAsync(BuildCoreArguments(request), progress, cancellationToken);
+
+    public Task<int> EditImageAsync(string requestPath, IProgress<CoreProgressEvent> progress, CancellationToken cancellationToken) =>
+        RunAsync(["--edit-image", requestPath], progress, cancellationToken);
+
+    private static async Task<int> RunAsync(
+        IReadOnlyList<string> arguments,
         IProgress<CoreProgressEvent> progress,
         CancellationToken cancellationToken)
     {
-        var startInfo = CreateStartInfo(request);
+        cancellationToken.ThrowIfCancellationRequested();
+        var startInfo = CreateStartInfo(arguments);
         using var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
         var outputClosed = new TaskCompletionSource<object?>();
         var errorClosed = new TaskCompletionSource<object?>();
@@ -62,12 +72,13 @@ public sealed class PythonCoreRunner
             }
         });
 
-        await process.WaitForExitAsync(cancellationToken);
+        await process.WaitForExitAsync();
         await Task.WhenAll(outputClosed.Task, errorClosed.Task);
+        cancellationToken.ThrowIfCancellationRequested();
         return process.ExitCode;
     }
 
-    private static ProcessStartInfo CreateStartInfo(CoreOperationRequest request)
+    private static ProcessStartInfo CreateStartInfo(IReadOnlyList<string> arguments)
     {
         var coreExe = FindBundledCoreExecutable();
         if (coreExe is not null)
@@ -83,20 +94,20 @@ public sealed class PythonCoreRunner
                 StandardErrorEncoding = Encoding.UTF8
             };
             ConfigureRealtimeOutput(bundledStartInfo);
-            AddArguments(bundledStartInfo, BuildCoreArguments(request));
+            AddArguments(bundledStartInfo, arguments);
             return bundledStartInfo;
         }
 
-        var script = FindSourceCoreScript();
-        if (script is null)
+        var sourceDirectory = FindSourceCoreDirectory();
+        if (sourceDirectory is null)
         {
-            throw new FileNotFoundException("photo_organizer.py was not found near the app or repository root.");
+            throw new FileNotFoundException("The similaris_core Python package was not found.");
         }
 
         var sourceStartInfo = new ProcessStartInfo
         {
-            FileName = FindPythonExecutable(script),
-            WorkingDirectory = Path.GetDirectoryName(script) ?? AppContext.BaseDirectory,
+            FileName = FindPythonExecutable(sourceDirectory),
+            WorkingDirectory = sourceDirectory,
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -106,8 +117,9 @@ public sealed class PythonCoreRunner
         };
         ConfigureRealtimeOutput(sourceStartInfo);
         sourceStartInfo.ArgumentList.Add("-u");
-        sourceStartInfo.ArgumentList.Add(script);
-        AddArguments(sourceStartInfo, BuildCoreArguments(request));
+        sourceStartInfo.ArgumentList.Add("-m");
+        sourceStartInfo.ArgumentList.Add("similaris_core");
+        AddArguments(sourceStartInfo, arguments);
         return sourceStartInfo;
     }
 
@@ -127,7 +139,7 @@ public sealed class PythonCoreRunner
             args.AddRange(request.SourceFiles);
         }
 
-        if (!string.IsNullOrWhiteSpace(request.OutputFolder))
+        if (request.Operation != CoreOperation.Compare && !string.IsNullOrWhiteSpace(request.OutputFolder))
         {
             args.Add("--output-folder");
             args.Add(request.OutputFolder);
@@ -140,25 +152,15 @@ public sealed class PythonCoreRunner
                 args.Add(request.ReviewManifest!);
                 args.Add("--sensitivity");
                 args.Add(request.Sensitivity);
+                if (request.RenamePrefix is not null)
+                    args.AddRange(["--review-inventory", "--rename-prefix=" + request.RenamePrefix]);
+                if (request.SimilarityModel is not null)
+                    args.AddRange(["--similarity-model", request.SimilarityModel]);
                 break;
 
-            case CoreOperation.Organize:
-                if (!request.FindDuplicates)
-                {
-                    args.Add("--skip-duplicates");
-                }
-                if (request.ApplyChanges)
-                {
-                    args.Add("--apply");
-                }
-                if (request.RenameFiles)
-                {
-                    args.Add("--rename");
-                    args.Add("--rename-prefix");
-                    args.Add(request.RenamePrefix);
-                }
-                args.Add("--sensitivity");
-                args.Add(request.Sensitivity);
+            case CoreOperation.Rename:
+                args.AddRange(["--skip-duplicates", "--apply", "--rename", "--rename-prefix=" + request.RenamePrefix,
+                    "--rename-file-list", request.RenameFileList!]);
                 break;
 
             case CoreOperation.Compress:
@@ -192,6 +194,8 @@ public sealed class PythonCoreRunner
                 args.Add(request.EnhancementScale.ToString());
                 args.Add("--enhancement-model");
                 args.Add(request.EnhancementModel);
+                if (request.EnhancementModelDirectory is not null)
+                    args.AddRange(["--enhancement-model-directory", request.EnhancementModelDirectory]);
                 break;
         }
 
@@ -234,19 +238,19 @@ public sealed class PythonCoreRunner
         return candidates.FirstOrDefault(File.Exists);
     }
 
-    private static string? FindSourceCoreScript()
+    private static string? FindSourceCoreDirectory()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         while (directory is not null)
         {
-            var direct = Path.Combine(directory.FullName, "photo_organizer.py");
-            if (File.Exists(direct))
+            var source = Path.Combine(directory.FullName, "src");
+            if (File.Exists(Path.Combine(source, "similaris_core", "__main__.py")))
             {
-                return direct;
+                return source;
             }
 
-            var linked = Path.Combine(directory.FullName, "Python", "photo_organizer.py");
-            if (File.Exists(linked))
+            var linked = Path.Combine(directory.FullName, "Python");
+            if (File.Exists(Path.Combine(linked, "similaris_core", "__main__.py")))
             {
                 return linked;
             }
@@ -257,9 +261,9 @@ public sealed class PythonCoreRunner
         return null;
     }
 
-    private static string FindPythonExecutable(string scriptPath)
+    private static string FindPythonExecutable(string sourceDirectory)
     {
-        var repositoryRoot = new DirectoryInfo(Path.GetDirectoryName(scriptPath)!);
+        DirectoryInfo? repositoryRoot = new(sourceDirectory);
         while (repositoryRoot is not null)
         {
             var venvPython = Path.Combine(repositoryRoot.FullName, ".venv-windows", "Scripts", "python.exe");

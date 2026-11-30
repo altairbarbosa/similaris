@@ -1,6 +1,6 @@
 @echo off
 setlocal
-pushd "%~dp0"
+pushd "%~dp0.."
 if errorlevel 1 (
   echo Could not access the project folder: %~dp0
   pause
@@ -82,24 +82,23 @@ if errorlevel 1 goto :build_error
 echo Installing Python core dependencies...
 call .venv-windows\Scripts\python.exe -m pip install --upgrade pip
 if errorlevel 1 goto :build_error
-call .venv-windows\Scripts\python.exe -m pip install -r requirements-windows.txt
+call .venv-windows\Scripts\python.exe -m pip install -r src\similaris_core\requirements-windows.txt
 if errorlevel 1 goto :build_error
 
 echo Building SimilarisCore.exe...
 call .venv-windows\Scripts\pyinstaller.exe --noconfirm --clean --onedir --console ^
   --name SimilarisCore ^
+  --paths src ^
+  --collect-data onnxruntime ^
   --distpath "dist\python-core" ^
   --add-binary "%FFMPEG_EXE%;." ^
   --add-binary "%REALESRGAN_EXE%;." ^
   --add-binary "%VCOMP_DLL%;." ^
-  --add-data "%REALESRGAN_MODELS%;models" ^
   --add-data "%TOOLS_DIR%\GPL-3.0.txt;." ^
   --add-data "%TOOLS_DIR%\REALESRGAN-LICENSE.txt;." ^
-  --add-data "assets\squeezenet11.onnx;assets" ^
-  --add-data "assets\SqueezeNet-LICENSE.txt;assets" ^
   --add-data "THIRD_PARTY_NOTICES.txt;." ^
   --add-data "LICENSE;." ^
-  photo_organizer.py
+  src\similaris_core\__main__.py
 if errorlevel 1 goto :build_error
 
 echo.

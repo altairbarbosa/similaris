@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from PIL import Image, ImageDraw, ImageEnhance
 
-import photo_organizer
+from src.similaris_core import cli, comparison, filesystem, media, runtime
 
 
 def sample_image(variant: int = 0) -> Image.Image:
@@ -29,6 +29,68 @@ def sample_image(variant: int = 0) -> Image.Image:
 
 
 class SimilarityPipelineTests(unittest.TestCase):
+    def test_review_inventory_includes_analyzed_images_without_changing_names(self) -> None:
+        first = self.save("first.png", sample_image())
+        second = self.save("second.png", sample_image())
+        unique = self.save("unique.png", Image.new("RGB", (255, 255), "red"))
+        unreadable = self.folder / "unreadable.png"
+        unreadable.write_bytes(b"invalid image")
+        manifest = self.folder / "review.json"
+
+        self.assertEqual(cli.main([
+            str(self.folder), "--review-manifest", str(manifest), "--review-inventory",
+            "--rename-prefix=photo",
+        ]), 0)
+        review = json.loads(manifest.read_text(encoding="utf-8"))
+        self.assertEqual({item["Path"] for item in review["Photos"]}, {str(first), str(second), str(unique)})
+        self.assertTrue(all(path.is_file() for path in (first, second, unique, unreadable)))
+
+        rename_list = self.folder / "rename.json"
+        rename_list.write_text(json.dumps([str(unique)]), encoding="utf-8")
+        self.assertEqual(cli.main([
+            str(self.folder), "--skip-duplicates", "--apply", "--rename",
+            "--rename-file-list", str(rename_list), "--rename-prefix=photo",
+        ]), 0)
+        self.assertTrue((self.folder / "photo (1).png").is_file())
+        self.assertTrue(all(path.is_file() for path in (first, second, unreadable)))
+        self.assertFalse(unique.exists())
+
+    def test_rename_only_preserves_unselected_files_with_conflicting_names(self) -> None:
+        first = self.folder / "first.jpg"
+        second = self.folder / "second.jpg"
+        occupied = self.folder / "foto (1).jpg"
+        first.write_bytes(b"first")
+        second.write_bytes(b"second")
+        occupied.write_bytes(b"unselected")
+
+        self.assertEqual(cli.main([
+            str(self.folder), "--files", str(first), str(second),
+            "--skip-duplicates", "--apply", "--rename", "--rename-prefix=foto",
+        ]), 0)
+        self.assertEqual(occupied.read_bytes(), b"unselected")
+        self.assertEqual((self.folder / "foto (2).jpg").read_bytes(), b"first")
+        self.assertEqual((self.folder / "foto (3).jpg").read_bytes(), b"second")
+
+    def test_rename_restores_original_names_when_a_destination_fails(self) -> None:
+        first = self.folder / "first.jpg"
+        second = self.folder / "second.jpg"
+        first.write_bytes(b"first")
+        second.write_bytes(b"second")
+        rename = filesystem._rename_without_replacing
+
+        def fail_second_destination(source, destination):
+            if destination.name == "foto (2).jpg":
+                raise PermissionError("Destination denied")
+            rename(source, destination)
+
+        with patch.object(filesystem, "_rename_without_replacing", side_effect=fail_second_destination):
+            with self.assertRaises(PermissionError):
+                filesystem.rename_photos([first, second], "foto")
+
+        self.assertEqual(set(self.folder.iterdir()), {first, second})
+        self.assertEqual(first.read_bytes(), b"first")
+        self.assertEqual(second.read_bytes(), b"second")
+
     def test_compression_preserves_pixels_originals_and_existing_outputs(self) -> None:
         output = self.folder / "compressed"
         output.mkdir()
@@ -39,7 +101,7 @@ class SimilarityPipelineTests(unittest.TestCase):
         sample_image().convert("RGBA").save(png, compress_level=0)
         sample_image().save(jpeg, quality=91, optimize=False)
         originals = {path: path.read_bytes() for path in (png, jpeg)}
-        result = photo_organizer.main([str(self.folder), "--compress-only"])
+        result = cli.main([str(self.folder), "--compress-only"])
         self.assertEqual(result, 0)
         for source, target in [(png, output / "sample (2).png"), (jpeg, output / "sample.jpg")]:
             self.assertEqual(source.read_bytes(), originals[source])
@@ -57,34 +119,34 @@ class SimilarityPipelineTests(unittest.TestCase):
         sample_image().resize((320, 210)).save(resized, quality=85)
         Image.new("RGB", (500, 400), "blue").save(other)
         manifest = self.folder / "review.json"
-        self.assertEqual(photo_organizer.main([str(self.folder), "--sensitivity", "ai",
+        self.assertEqual(cli.main([str(self.folder), "--sensitivity", "ai",
                                                "--review-manifest", str(manifest)]), 0)
         groups = json.loads(manifest.read_text(encoding="utf-8"))
         self.assertEqual([{Path(item["Path"]) for item in group} for group in groups],
                          [{original, resized}])
         self.assertTrue(all(path.exists() for path in (original, resized, other)))
-        self.assertEqual(photo_organizer.main([str(self.folder), "--sensitivity", "ai", "--apply"]), 2)
+        self.assertEqual(cli.main([str(self.folder), "--sensitivity", "ai", "--apply"]), 2)
 
     def test_review_manifest_preserves_three_candidates(self) -> None:
         paths = [self.folder / name for name in ("ação.png", "second.png", "third.png")]
         for path in paths:
             sample_image().save(path)
         manifest = self.folder / "review.json"
-        self.assertEqual(photo_organizer.main([str(self.folder), "--review-manifest", str(manifest)]), 0)
+        self.assertEqual(cli.main([str(self.folder), "--review-manifest", str(manifest)]), 0)
         groups = json.loads(manifest.read_text(encoding="utf-8"))
         self.assertEqual(len(groups), 1)
         self.assertEqual({Path(item["Path"]) for item in groups[0]}, set(paths))
         for item in groups[0]:
-            self.assertEqual(item["Hash"], photo_organizer.sha256(Path(item["Path"])))
+            self.assertEqual(item["Hash"], filesystem.sha256(Path(item["Path"])))
         self.assertEqual(set(self.folder.iterdir()), {*paths, manifest})
 
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.folder = Path(self.temporary.name)
-        photo_organizer._LAST_DUPLICATE_PLAN = None
+        cli._LAST_DUPLICATE_PLAN = None
 
     def tearDown(self) -> None:
-        photo_organizer._LAST_DUPLICATE_PLAN = None
+        cli._LAST_DUPLICATE_PLAN = None
         self.temporary.cleanup()
 
     def save(self, name: str, image: Image.Image, **options: object) -> Path:
@@ -92,9 +154,9 @@ class SimilarityPipelineTests(unittest.TestCase):
         image.save(path, **options)
         return path
 
-    def analyze_pair(self, first: Path, second: Path) -> photo_organizer.MatchEvidence:
-        return photo_organizer.compare_photos(
-            photo_organizer.analyze(first), photo_organizer.analyze(second), "balanced"
+    def analyze_pair(self, first: Path, second: Path) -> comparison.MatchEvidence:
+        return comparison.compare_photos(
+            comparison.analyze(first), comparison.analyze(second), "balanced"
         )
 
     def test_exact_copy_uses_sha256(self) -> None:
@@ -108,7 +170,7 @@ class SimilarityPipelineTests(unittest.TestCase):
     def test_one_pixel_wide_image_does_not_crash_orb(self) -> None:
         tiny = self.save("one-pixel-wide.png", Image.new("RGB", (1, 100), "white"))
 
-        analyzed = photo_organizer.analyze(tiny)
+        analyzed = comparison.analyze(tiny)
 
         self.assertEqual((analyzed.largura, analyzed.altura), (1, 100))
         self.assertEqual(analyzed.keypoints, ())
@@ -150,18 +212,18 @@ class SimilarityPipelineTests(unittest.TestCase):
         self.assertFalse(evidence.duplicate, evidence)
 
     def test_sensitivity_profiles_change_borderline_decision(self) -> None:
-        first = photo_organizer.analyze(self.save("first.png", sample_image()))
-        second = photo_organizer.analyze(self.save("second.png", sample_image(variant=1)))
-        conservative = photo_organizer.compare_photos(first, second, "conservative")
-        balanced = photo_organizer.compare_photos(first, second, "balanced")
-        sensitive = photo_organizer.compare_photos(first, second, "sensitive")
+        first = comparison.analyze(self.save("first.png", sample_image()))
+        second = comparison.analyze(self.save("second.png", sample_image(variant=1)))
+        conservative = comparison.compare_photos(first, second, "conservative")
+        balanced = comparison.compare_photos(first, second, "balanced")
+        sensitive = comparison.compare_photos(first, second, "sensitive")
         self.assertFalse(conservative.duplicate)
         self.assertFalse(balanced.duplicate)
         self.assertTrue(sensitive.duplicate)
 
     def test_image_conversion_does_not_require_apply(self) -> None:
         self.save("source.png", sample_image())
-        result = photo_organizer.main([
+        result = cli.main([
             str(self.folder), "--convert-images", "--convert-only", "--language", "en-US"
         ])
         self.assertEqual(result, 0)
@@ -172,7 +234,7 @@ class SimilarityPipelineTests(unittest.TestCase):
         self.save("ignored.png", sample_image(variant=1))
         destination = self.folder / "chosen-output"
 
-        result = photo_organizer.main([
+        result = cli.main([
             str(self.folder), "--convert-images", "--convert-only",
             "--files", str(selected), "--output-folder", str(destination),
         ])
@@ -187,8 +249,8 @@ class SimilarityPipelineTests(unittest.TestCase):
         def adjacent_only(first: object, second: object, _sensitivity: str) -> bool:
             return abs(photos.index(first) - photos.index(second)) == 1
 
-        with patch.object(photo_organizer, "are_similar", side_effect=adjacent_only):
-            self.assertEqual(photo_organizer.group_duplicates(photos), [[0, 1]])
+        with patch.object(comparison, "are_similar", side_effect=adjacent_only):
+            self.assertEqual(comparison.group_duplicates(photos), [[0, 1]])
 
     def test_apply_reuses_simulation_and_writes_duplicate_report(self) -> None:
         original = self.save("img (4).png", sample_image())
@@ -201,13 +263,13 @@ class SimilarityPipelineTests(unittest.TestCase):
             str(self.folder), "--language", "pt-BR", "--files", str(original),
             str(duplicate), "--output-folder", str(destination),
         ]
-        self.assertEqual(photo_organizer.main(common_arguments), 0)
-        self.assertIsNotNone(photo_organizer._LAST_DUPLICATE_PLAN)
+        self.assertEqual(cli.main(common_arguments), 0)
+        self.assertIsNotNone(cli._LAST_DUPLICATE_PLAN)
 
         with patch.object(
-            photo_organizer, "analyze", side_effect=AssertionError("unexpected recomparison")
+            comparison, "analyze", side_effect=AssertionError("unexpected recomparison")
         ):
-            self.assertEqual(photo_organizer.main(common_arguments + ["--apply"]), 0)
+            self.assertEqual(cli.main(common_arguments + ["--apply"]), 0)
 
         moved = destination / duplicate.name
         report = destination / "report.txt"
@@ -224,27 +286,27 @@ class SimilarityPipelineTests(unittest.TestCase):
     def test_geometric_confirmation_is_not_discarded_by_global_score(self) -> None:
         first = unittest.mock.Mock(hash_arquivo="first")
         second = unittest.mock.Mock(hash_arquivo="second")
-        global_result = photo_organizer.MatchEvidence(False, 0.91, "global")
-        geometric_result = photo_organizer.MatchEvidence(True, 0.82, "geometry")
+        global_result = comparison.MatchEvidence(False, 0.91, "global")
+        geometric_result = comparison.MatchEvidence(True, 0.82, "geometry")
         with (
-            patch.object(photo_organizer, "_global_evidence", return_value=global_result),
-            patch.object(photo_organizer, "_is_geometric_candidate", return_value=True),
-            patch.object(photo_organizer, "_geometric_evidence", return_value=geometric_result),
+            patch.object(comparison, "_global_evidence", return_value=global_result),
+            patch.object(comparison, "_is_geometric_candidate", return_value=True),
+            patch.object(comparison, "_geometric_evidence", return_value=geometric_result),
         ):
             self.assertEqual(
-                photo_organizer.compare_photos(first, second), geometric_result
+                comparison.compare_photos(first, second), geometric_result
             )
 
     def test_clear_negative_does_not_run_geometric_comparison(self) -> None:
         first = unittest.mock.Mock(hash_arquivo="first")
         second = unittest.mock.Mock(hash_arquivo="second")
-        global_result = photo_organizer.MatchEvidence(False, 0.25, "global")
+        global_result = comparison.MatchEvidence(False, 0.25, "global")
         with (
-            patch.object(photo_organizer, "_global_evidence", return_value=global_result),
-            patch.object(photo_organizer, "_is_geometric_candidate", return_value=False),
-            patch.object(photo_organizer, "_geometric_evidence") as geometry,
+            patch.object(comparison, "_global_evidence", return_value=global_result),
+            patch.object(comparison, "_is_geometric_candidate", return_value=False),
+            patch.object(comparison, "_geometric_evidence") as geometry,
         ):
-            self.assertEqual(photo_organizer.compare_photos(first, second), global_result)
+            self.assertEqual(comparison.compare_photos(first, second), global_result)
             geometry.assert_not_called()
 
     def test_enhancement_preserves_original_and_creates_scaled_png(self) -> None:
@@ -259,10 +321,10 @@ class SimilarityPipelineTests(unittest.TestCase):
             return unittest.mock.Mock(returncode=0)
 
         with (
-            patch.object(photo_organizer, "find_enhancement_engine", return_value=str(engine)),
-            patch.object(photo_organizer.subprocess, "run", side_effect=create_engine_output) as run,
+            patch.object(media, "find_enhancement_engine", return_value=str(engine)),
+            patch.object(media.subprocess, "run", side_effect=create_engine_output) as run,
         ):
-            target = photo_organizer.enhance_image(source, self.folder / "enhanced", 2, "photo")
+            target = media.enhance_image(source, self.folder / "enhanced", 2, "photo")
 
         self.assertTrue(source.is_file())
         self.assertEqual(target.name, "source-2x.png")
@@ -284,10 +346,10 @@ class SimilarityPipelineTests(unittest.TestCase):
 
         output = io.StringIO()
         with (
-            patch.object(photo_organizer, "enhance_image", side_effect=successful_enhancement),
+            patch.object(cli, "enhance_image", side_effect=successful_enhancement),
             contextlib.redirect_stdout(output),
         ):
-            result = photo_organizer.main([
+            result = cli.main([
                 str(self.folder), "--enhance-images", "--enhance-only", "--language", "pt-BR"
             ])
 
@@ -298,17 +360,17 @@ class SimilarityPipelineTests(unittest.TestCase):
         self.assertIn("Progresso da melhoria: 2/2 (100.0%) — etapa concluída", details)
 
     def test_console_tools_are_hidden_on_windows(self) -> None:
-        with patch.object(photo_organizer.sys, "platform", "win32"):
+        with patch.object(runtime.sys, "platform", "win32"):
             self.assertEqual(
-                photo_organizer.subprocess_window_options(),
+                media.subprocess_window_options(),
                 {"creationflags": 0x08000000},
             )
-        with patch.object(photo_organizer.sys, "platform", "darwin"):
-            self.assertEqual(photo_organizer.subprocess_window_options(), {})
+        with patch.object(runtime.sys, "platform", "darwin"):
+            self.assertEqual(media.subprocess_window_options(), {})
 
     def test_enhance_only_requires_enhancement_operation(self) -> None:
         self.assertEqual(
-            photo_organizer.main([str(self.folder), "--enhance-only"]), 2
+            cli.main([str(self.folder), "--enhance-only"]), 2
         )
 
 

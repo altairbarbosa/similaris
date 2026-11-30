@@ -268,7 +268,7 @@ $packageVersion = Normalize-Version $Version
 $msiVersion = ConvertTo-MsiVersion $packageVersion
 Set-PackageManifestVersion -PackageVersion $packageVersion
 
-& (Join-Path $projectRoot 'build_winui3.ps1') -Configuration Release -Version $packageVersion
+& (Join-Path $PSScriptRoot 'build_winui3.ps1') -Configuration Release -Version $packageVersion
 if ($LASTEXITCODE -ne 0) {
     throw "build_winui3.ps1 failed with exit code $LASTEXITCODE."
 }
@@ -314,7 +314,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "wix build failed with exit code $LASTEXITCODE."
 }
 
-& (Join-Path $projectRoot 'build_winui3.ps1') -Configuration Release -Version $packageVersion -Package -SkipPythonCore
+& (Join-Path $PSScriptRoot 'build_winui3.ps1') -Configuration Release -Version $packageVersion -Package -SkipPythonCore
 if ($LASTEXITCODE -ne 0) {
     throw "Store package build failed with exit code $LASTEXITCODE."
 }
@@ -337,12 +337,16 @@ if ($appMsix) {
     if (Test-Path $storeUploadPath) {
         Remove-Item -LiteralPath $storeUploadPath -Force
     }
-    $storeUploadZipPath = Join-Path $storeAssets "$storeUploadName.zip"
-    if (Test-Path $storeUploadZipPath) {
-        Remove-Item -LiteralPath $storeUploadZipPath -Force
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $storeArchive = [IO.Compression.ZipFile]::Open($storeUploadPath, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+            $storeArchive, $appMsix.FullName, $appMsix.Name, [IO.Compression.CompressionLevel]::NoCompression
+        ) | Out-Null
     }
-    Compress-Archive -Path $appMsix.FullName -DestinationPath $storeUploadZipPath -Force
-    Move-Item -LiteralPath $storeUploadZipPath -Destination $storeUploadPath -Force
+    finally {
+        $storeArchive.Dispose()
+    }
 }
 
 if (-not (Get-ChildItem $storeAssets -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.msixupload', '.appxupload' })) {
